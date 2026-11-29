@@ -1,0 +1,109 @@
+# Modern Denticare website
+
+Multi-page website for Modern Denticare, a dental clinic in Rajpardi, District Bharuch, Gujarat.
+
+## Commands
+
+- `npm install` then `npm run dev` (http://localhost:3000)
+- `npm run lint`, `npm run typecheck`, `npm run build` must all pass before a change is done
+
+## Tech stack
+
+- Next.js 16 (App Router), React 19, TypeScript (strict)
+- Tailwind CSS v4 (tokens in `@theme` in `src/app/globals.css`; there is no `tailwind.config`)
+- lucide-react for icons
+
+## Structure
+
+- `src/data/clinic.ts`: single source of truth for clinic content
+- `src/lib/`: phone, WhatsApp, map, opening-hours and booking validation helpers
+- `src/components/`: shared UI
+- `src/app/`: `/`, `/services`, `/services/[slug]`, `/about`, `/faqs`, `/contact`, `/book`, `/credits`
+
+Server Components by default. Add `"use client"` only for state or browser APIs.
+
+## AYAN chat helper
+
+- UI `src/components/AyanChat.tsx`, endpoint `src/app/api/chat/route.ts`, logic `src/lib/ayan/`
+- Uses the Claude API with tools that read only from `clinic.ts`. Without `ANTHROPIC_API_KEY`, or if the API fails, it falls back to keyword replies
+- Keep the key server-side in environment variables. Never commit it or prefix it with `NEXT_PUBLIC_`
+- Urgent wording is checked before any AI call. AYAN must not diagnose, give doses, confirm bookings or ask for personal details
+- Persona text, tips and quiz are in `assistant` in `clinic.ts`
+- The home page section `AyanPromo.tsx` opens the chat with `openAyan()` from `src/lib/ayan/open.ts`
+- The clinic profile picture is `public/images/clinic-profile.jpg` (`photos.profile`), currently a placeholder illustration
+
+## Clinic details
+
+| Item | Value |
+| --- | --- |
+| Name | Modern Denticare |
+| Address | Rushi Nagar, Near MS Infotech, Rajpardi–Rajpipla Road, Rajpardi, District Bharuch 393145 |
+| Dentist | Dr. Fahimuddin Qurreshi, BDS |
+| Registration | Gujarat State Dental Council, B-985 |
+| Languages | Gujarati, Hindi, English |
+| Website | https://moderndenticare.in |
+| Timings | Monday to Saturday, 9:30 AM to 5:30 PM; Sunday closed |
+| Phone and WhatsApp | 9825475586 (country code 91) |
+
+This table is a reference. The website reads only from `src/data/clinic.ts`.
+
+### Config file shape
+
+| Export | Holds |
+| --- | --- |
+| `clinic` | name, tagline, description, site URL |
+| `contact` | phone, WhatsApp, country code, default message |
+| `locations` | address, map query, weekly hours (24-hour `HH:MM`, `null` = closed) |
+| `doctors` | name, role, qualifications, registration number, bio, languages |
+| `services` | slug, summary, overview, who it helps, before, steps, duration, aftercare, warning signs, FAQs, picture, sources |
+| `booking` | time-of-day slots and how far ahead patients can request |
+| `categories` | treatment groups used on the home page |
+| `hero`, `trustHighlights`, `trustReasons` | home page headline and trust statements |
+| `faqs`, `testimonials`, `urgentAdvice` | page content |
+| `photos` | local image path and alt text (`public/images/`) |
+| `navLinks` | menu |
+
+Rules: never hardcode a clinic fact in a component; build phone, WhatsApp and map links with `src/lib/links.ts`; adding a service to `services` creates its page, card, booking option and sitemap entry.
+
+## Brand and tone
+
+Warm, trustworthy, calm, patient-first and clear.
+
+- Short sentences and everyday words. Explain a clinical term when it is needed.
+- Say what happens and what the patient can do. No fear-based or pushy wording.
+- No guarantees ("painless", "best") and no unverified claims about equipment, experience or qualifications.
+
+## Design system
+
+Light green and white. White is the primary surface colour; dark green is used for actions so that buttons stay readable.
+
+| Token | Hex | Use |
+| --- | --- | --- |
+| `surface` | `#ffffff` | Primary background and cards |
+| `mint-50`, `mint-100` | `#f2fbf5`, `#e2f6e9` | Alternating sections, headers |
+| `mint-200` | `#c3ebd1` | Decorative borders only |
+| `leaf`, `leaf-dark` | `#166534`, `#14532d` | Buttons, links, hover |
+| `navy` | `#0f172a` | Headings and body text |
+| `slate-body` | `#475569` | Secondary text |
+
+- Spacing: Tailwind 4px scale; page width via `container`; sections via `<Section>` (`py-14 sm:py-20`).
+- Shape: `rounded-2xl` cards, `rounded-full` buttons.
+- Accessibility: WCAG 2.2 AA; text contrast at least 4.5:1; touch targets about 44px or more; visible focus; labelled fields; one `h1` per page; respect reduced motion.
+- Mobile first: write the small-screen style, then add `sm:` and `lg:`.
+- Light theme only.
+
+## Content and privacy rules
+
+- Health text is general information, summarised in our own words, with sources listed per service. A dentist should review it before launch.
+- Clinic claims (`trustHighlights`, `trustReasons`) are tagged on screen until `confirmed: true`. Set it only after the clinic has checked the wording.
+- Testimonials with `isSample: true` are labelled on screen. Never present invented feedback as real; publish real feedback only with consent.
+- Pictures are local files in `public/images/`; no external image URLs. Never caption illustrations or stock photos as this clinic, its staff or patients.
+- The booking form stores and sends nothing by itself. It validates (`src/lib/booking.ts`), shows a "ready to send" summary, and offers WhatsApp or a call. Never word it as a confirmed booking. Do not add data collection without a privacy notice. AYAN chat text goes to the server and, when a key is set, to the AI provider.
+
+## Before launch
+
+- [ ] Confirm the trust statements are true in daily practice
+- [ ] Have the dentist review treatment text and FAQs
+- [ ] Confirm `moderndenticare.in` is registered to the clinic
+- [ ] Make the address, PIN code and hours match the Google Business Profile
+- [ ] Replace illustrations with the clinic's own photos where wanted

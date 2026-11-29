@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+/* Design tokens. Contrast on white: navy 17.9:1, slate 7.6:1, leaf 7.1:1. */
+@theme {
+  --color-surface: #ffffff;
+  --color-mint-50: #f2fbf5;
+  --color-mint-100: #e2f6e9;
+  --color-mint-200: #c3ebd1;
+  --color-leaf: #166534;
+  --color-leaf-dark: #14532d;
+  --color-navy: #0f172a;
+  --color-slate-body: #475569;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+}
+
+@layer base {
+  html { scroll-behavior: smooth; }
+  body { background: var(--color-surface); color: var(--color-navy); }
+  h1, h2, h3 { text-wrap: balance; }
+  :focus-visible { outline: 3px solid var(--color-leaf); outline-offset: 3px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  * { transition: none !important; }
+}
