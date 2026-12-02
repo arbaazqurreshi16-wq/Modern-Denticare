@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { AyanChat } from "@/components/AyanChat";
 import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
+import { MovingBanner } from "@/components/MovingBanner";
 import { MobileActionBar } from "@/components/MobileActionBar";
 import { clinic, contact, locations } from "@/data/clinic";
 import "./globals.css";
@@ -41,6 +42,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="antialiased">
         <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-leaf focus:px-4 focus:py-3 focus:text-white">Skip to content</a>
         <Header />
+        <MovingBanner />
         <main id="main">{children}</main>
         <Footer />
         <MobileActionBar />

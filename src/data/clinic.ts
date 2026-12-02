@@ -161,18 +161,24 @@ export const doctors: Doctor[] = [
 
 /* ---------- Pictures (files in public/images) ---------- */
 
-// To use a real photo, replace the file (4:3 shape works best) and update its alt text.
+// The five clinic-*.jpg files are real photos of the clinic. Service pictures are still illustrations.
 const image = (file: string, alt: string): Photo => ({ src: `/images/${file}`, alt });
 
 export const photos = {
   // The clinic's profile picture (header and home page). Replace the file with a real photo and update this text.
-  profile: image("clinic-profile.jpg", "Illustration of a clinic front with a location pin"),
-  hero: image("clinic-1.jpg", "Illustration of a dental chair and lamp in a treatment room"),
-  trust: image("clinic-2.jpg", "Illustration of a dentist talking with a patient"),
-  about: image("clinic-3.jpg", "Illustration of dental instruments on a tray"),
-  contact: image("clinic-4.jpg", "Illustration of a clinic front with a location pin"),
-  booking: image("clinic-5.jpg", "Illustration of an appointment calendar and clock"),
+  profile: image("clinic-profile.jpg", "The Modern Denticare clinic entrance in Rajpardi, with its signboards"),
+  hero: image("clinic-3.jpg", "The Modern Denticare building and signboards seen from the road"),
+  trust: image("clinic-1.jpg", "The treatment room with a dental chair covered in green"),
+  about: image("clinic-2.jpg", "The waiting area with steel seats and a green wall"),
+  contact: image("clinic-3.jpg", "The Modern Denticare building and signboards seen from the road"),
+  booking: image("clinic-5.jpg", "The Modern Denticare signboard listing dentures, implants, braces, fillings, extraction, root canal, crowns and whitening"),
 };
+
+/** Real photos of the clinic, shown in the home page gallery. Blur or crop anything private before adding. */
+export const gallery: Photo[] = [
+  photos.profile, photos.trust, photos.about, photos.booking,
+  photos.contact,
+];
 
 /* ---------- Services ---------- */
 
@@ -497,6 +503,17 @@ export const assistant = {
     { question: "A grown-up tooth is knocked out. What helps?", options: ["Wait a few days", "See a dentist at once and keep it in milk", "Scrub the root"], answer: 1, why: "Act fast, hold it by the top, and keep it in its socket or in milk." },
   ],
 };
+
+/* ---------- Moving banner under the header ---------- */
+
+/** Messages that slide across the top of every page, in this order. */
+export const bannerMessages = [
+  clinic.name,
+  "From 1981",
+  // TODO(confirm): 1981 to 2026 is 45 years. Check what "36 years" refers to.
+  "36 years of dentistry",
+  clinic.tagline,
+];
 
 /* ---------- Navigation ---------- */
 

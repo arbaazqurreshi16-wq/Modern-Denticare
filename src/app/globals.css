@@ -10,6 +10,10 @@
   --color-leaf-dark: #14532d;
   --color-navy: #0f172a;
   --color-slate-body: #475569;
+  --animate-marquee: marquee 24s linear infinite;
+  @keyframes marquee {
+    to { transform: translateX(-50%); }
+  }
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
 }
 

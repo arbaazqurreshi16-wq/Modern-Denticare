@@ -1,4 +1,5 @@
 import { CalendarCheck, MapPin, MessageCircle, Phone } from "lucide-react";
+import { Gallery } from "@/components/Gallery";
 import { AyanPromo } from "@/components/AyanPromo";
 import { ClaimList } from "@/components/ClaimList";
 import { DoctorCard } from "@/components/DoctorCard";
@@ -59,7 +60,9 @@ export default function Home() {
         </Section>
       </div>
 
-      <Section tinted title="Why patients trust us" intro={`What ${clinic.name} aims to offer at every visit, including your first.`}>
+      <Gallery />
+
+      <Section title="Why patients trust us" intro={`What ${clinic.name} aims to offer at every visit, including your first.`}>
         <div className="grid items-start gap-8 lg:grid-cols-2">
           <ClaimList items={trustReasons} className="" />
           <PhotoFrame photo={photos.trust} sizes="(min-width: 1024px) 50vw, 100vw" />

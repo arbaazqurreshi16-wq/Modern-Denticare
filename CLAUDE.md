@@ -30,7 +30,7 @@ Server Components by default. Add `"use client"` only for state or browser APIs.
 - Urgent wording is checked before any AI call. AYAN must not diagnose, give doses, confirm bookings or ask for personal details
 - Persona text, tips and quiz are in `assistant` in `clinic.ts`
 - The home page section `AyanPromo.tsx` opens the chat with `openAyan()` from `src/lib/ayan/open.ts`
-- The clinic profile picture is `public/images/clinic-profile.jpg` (`photos.profile`), currently a placeholder illustration
+- The clinic profile picture is `public/images/clinic-profile.jpg` (`photos.profile`), now a real photo of the clinic entrance. Real clinic photos are `clinic-1` to `clinic-5` (private details such as number plates were blurred); service images remain illustrations
 
 ## Clinic details
 
@@ -61,6 +61,7 @@ This table is a reference. The website reads only from `src/data/clinic.ts`.
 | `hero`, `trustHighlights`, `trustReasons` | home page headline and trust statements |
 | `faqs`, `testimonials`, `urgentAdvice` | page content |
 | `photos` | local image path and alt text (`public/images/`) |
+| `bannerMessages` | sliding messages under the header (`MovingBanner.tsx`; has a pause button, static when reduced motion is on) |
 | `navLinks` | menu |
 
 Rules: never hardcode a clinic fact in a component; build phone, WhatsApp and map links with `src/lib/links.ts`; adding a service to `services` creates its page, card, booking option and sitemap entry.

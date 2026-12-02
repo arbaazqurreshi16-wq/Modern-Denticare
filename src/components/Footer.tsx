@@ -32,7 +32,7 @@ export function Footer() {
         </nav>
       </div>
       <p className={`${container} mt-8 text-sm text-slate-body`}>
-        Health information here is general and does not replace an examination by a dentist. Illustrations do not show this clinic, its team or its patients.
+        Health information here is general and does not replace an examination by a dentist. Treatment pictures are illustrations.
       </p>
     </footer>
   );
