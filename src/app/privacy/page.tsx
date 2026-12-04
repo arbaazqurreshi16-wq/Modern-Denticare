@@ -6,7 +6,7 @@ export const metadata: Metadata = { title: "Privacy notice" };
 
 const items = [
   ["Account", "Your name, email and a password (stored securely by our sign-in provider, Supabase)."],
-  ["Reviews and comments", "The text, rating and name you choose to show. They are public only after the clinic approves them. You can ask the clinic to remove yours."],
+  ["Reviews and comments", "The text, rating and name you choose to show. You do not need an account to send one. They are public only after the clinic approves them. You can ask the clinic to remove yours."],
   ["AYAN chats", "When you are logged in, your messages and AYAN’s replies are saved so AYAN can remember them. You can delete them from your account page. Chat text may be processed by an AI service to produce replies. Please do not share phone numbers or private medical details."],
   ["AYAN usage statistics", "For each answer we record how long it took, which clinic topics it used, whether it fell back to a simple reply and, if you tap it, a thumbs up or down. We do not record your message text or who you are."],
   ["Appointment requests", "The request form stores nothing. Details are shared only if you send them to the clinic on WhatsApp."],

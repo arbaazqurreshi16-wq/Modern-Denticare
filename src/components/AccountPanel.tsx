@@ -75,9 +75,14 @@ export function AccountPanel() {
       <div className="flex flex-wrap gap-3">
         <ButtonLink href="/reviews#write">Write a review</ButtonLink>
         {admin && (
-          <ButtonLink href="/admin/reviews" variant="secondary">
-            Approve reviews
-          </ButtonLink>
+          <>
+            <ButtonLink href="/admin/reviews" variant="secondary">
+              Approve reviews
+            </ButtonLink>
+            <ButtonLink href="/admin/analytics" variant="secondary">
+              Chat analytics
+            </ButtonLink>
+          </>
         )}
         <button
           type="button"

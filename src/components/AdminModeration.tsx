@@ -2,9 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { formatDate, type Entry } from "@/lib/entries";
-import { getBrowserClient } from "@/lib/supabase/client";
 import { friendlyError } from "@/lib/supabase/errors";
-import { useUser } from "@/lib/supabase/session";
+import { useAdmin } from "@/lib/supabase/useAdmin";
 import { ButtonLink, buttonStyles } from "./ui";
 import { SetupNotice } from "./SetupNotice";
 import { Stars } from "./ReviewList";
@@ -12,10 +11,7 @@ import { Stars } from "./ReviewList";
 type Filter = Entry["status"];
 
 export function AdminModeration() {
-  const user = useUser();
-  const client = getBrowserClient();
-  const uid = user?.id;
-  const [admin, setAdmin] = useState<boolean | null>(null);
+  const { user, client, admin } = useAdmin();
   const [filter, setFilter] = useState<Filter>("pending");
   const [rows, setRows] = useState<Entry[]>([]);
   const [error, setError] = useState("");
@@ -25,11 +21,6 @@ export function AdminModeration() {
     void client.from("entries").select("id,kind,rating,display_name,body,status,created_at").eq("status", filter).order("created_at", { ascending: false }).limit(100)
       .then(({ data }) => setRows((data ?? []) as Entry[]), () => setError(friendlyError("Could not load. Please try again.")));
   }, [client, filter]);
-
-  useEffect(() => {
-    if (!client || !uid) return;
-    void client.rpc("is_admin").then(({ data }) => setAdmin(data === true), () => setAdmin(false));
-  }, [client, uid]);
 
   useEffect(() => { if (admin) load(); }, [admin, load]);
 

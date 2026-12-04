@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { getBrowserClient } from "@/lib/supabase/client";
 import { friendlyError, isNetworkError } from "@/lib/supabase/errors";
 import { buttonStyles } from "./ui";
@@ -11,19 +11,18 @@ import { SetupNotice } from "./SetupNotice";
 const control =
   "mt-1 min-h-12 w-full rounded-xl border border-slate-500 bg-white px-4 py-2 font-normal";
 
+const subscribeNever = () => () => {};
+
 export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const router = useRouter();
-  const [mounted, setMounted] = useState(false);
+  // false during server rendering and hydration, true afterwards
+  const mounted = useSyncExternalStore(subscribeNever, () => true, () => false);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
 
   const client = getBrowserClient();
   const signup = mode === "signup";
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -50,10 +49,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         const { data, error: failure } = await client.auth.signUp({
           email,
           password,
-          options: {
-            data: { full_name: name },
-            emailRedirectTo: `${location.origin}/account`,
-          },
+          options: { data: { full_name: name } },
         });
 
         if (failure) {
@@ -71,7 +67,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         }
 
         return setInfo(
-          "Almost done. We sent a link to your email. Open it to confirm your account, then log in."
+          "Your account was created. Please log in."
         );
       }
 
@@ -86,7 +82,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
             ? friendlyError(
                 "We could not reach the sign-in service. Please try again in a moment."
               )
-            : "Email or password is not correct, or the email is not confirmed yet."
+            : "Email or password is not correct."
         );
       }
 

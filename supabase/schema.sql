@@ -16,7 +16,7 @@
 -- Reviews and comments. Public only after the clinic approves them.
 create table if not exists public.entries (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references auth.users(id) on delete cascade,
+  user_id uuid references auth.users(id) on delete cascade,   -- null = guest (no account)
   kind text not null check (kind in ('review', 'comment')),
   rating int check (rating between 1 and 5),
   display_name text not null check (char_length(display_name) between 1 and 60),
@@ -25,6 +25,7 @@ create table if not exists public.entries (
   created_at timestamptz not null default now(),
   check ((kind = 'review' and rating is not null) or (kind = 'comment' and rating is null))
 );
+alter table public.entries alter column user_id drop not null;   -- upgrades older installs
 create index if not exists entries_status_idx on public.entries (status, created_at desc);
 
 -- Saved AYAN chats for signed-in visitors.
@@ -39,6 +40,18 @@ create index if not exists chat_messages_user_idx on public.chat_messages (user_
 
 -- Clinic admins (can moderate reviews and read analytics).
 create table if not exists public.admins (email text primary key check (email = lower(email)));
+
+-- Admin rights are tied to one account id, not just an email address, because sign-up does not verify email.
+-- The backfill runs only once, when the column is first added, and links admins who already have an account.
+do $$
+begin
+  if not exists (select 1 from information_schema.columns
+                 where table_schema = 'public' and table_name = 'admins' and column_name = 'user_id') then
+    alter table public.admins add column user_id uuid references auth.users(id) on delete set null;
+    update public.admins a set user_id = u.id from auth.users u
+    where lower(u.email) = a.email and u.email_confirmed_at is not null;
+  end if;
+end $$;
 
 -- AYAN telemetry. Holds NO message text and NO user identity: only how the answer was produced.
 create table if not exists public.ayan_analytics (
@@ -55,17 +68,11 @@ create index if not exists ayan_analytics_created_idx on public.ayan_analytics (
 
 -- 2. Helper functions ----------------------------------------------------------------
 
--- True only for a logged-in user whose email is in public.admins AND is confirmed.
--- Checking confirmation stops someone signing up with the admin's address without owning it.
--- SECURITY DEFINER lets it read auth.users and admins, which visitors cannot read themselves.
+-- True only for the exact account linked in public.admins. Signing up with the admin's email is not enough.
+-- SECURITY DEFINER lets it read admins, which visitors cannot read themselves.
 create or replace function public.is_admin() returns boolean
 language sql stable security definer set search_path = '' as $$
-  select exists (
-    select 1
-    from public.admins a
-    join auth.users u on lower(u.email) = a.email
-    where u.id = auth.uid() and u.email_confirmed_at is not null
-  );
+  select exists (select 1 from public.admins a where a.user_id = auth.uid());
 $$;
 revoke all on function public.is_admin() from public;
 grant execute on function public.is_admin() to anon, authenticated;
@@ -102,16 +109,21 @@ revoke all on function public.ayan_feedback(uuid, smallint) from public;
 grant execute on function public.ayan_log(text, int, text[], boolean, boolean) to anon, authenticated;
 grant execute on function public.ayan_feedback(uuid, smallint) to anon, authenticated;
 
--- Slows review spam: at most 10 submissions per person per day. Runs as the inserting user,
--- so RLS means it can only count that user's own rows.
+-- Slows review spam: 10 submissions per account per day. Guests cannot be told apart, so all guests
+-- together share a cap of 20 per hour. SECURITY DEFINER is needed to count pending guest rows.
 create or replace function public.limit_entries() returns trigger
-language plpgsql set search_path = '' as $$
+language plpgsql security definer set search_path = '' as $$
 begin
-  if (select count(*) from public.entries where user_id = new.user_id and created_at > now() - interval '1 day') >= 10 then
+  if new.user_id is null then
+    if (select count(*) from public.entries where user_id is null and created_at > now() - interval '1 hour') >= 20 then
+      raise exception 'Too many submissions right now. Please try again later.';
+    end if;
+  elsif (select count(*) from public.entries where user_id = new.user_id and created_at > now() - interval '1 day') >= 10 then
     raise exception 'Too many submissions today. Please try again tomorrow.';
   end if;
   return new;
 end $$;
+revoke all on function public.limit_entries() from public;
 drop trigger if exists entries_limit on public.entries;
 create trigger entries_limit before insert on public.entries for each row execute function public.limit_entries();
 
@@ -133,6 +145,11 @@ drop policy if exists "entries: logged-in users add own pending" on public.entri
 -- Only logged-in users may submit, only as themselves, and only as 'pending' (they cannot self-approve).
 create policy "entries: logged-in users add own pending" on public.entries for insert to authenticated
   with check (user_id = auth.uid() and status = 'pending');
+
+drop policy if exists "entries: guests add pending" on public.entries;
+-- Visitors without an account may submit too. Nothing is public until an admin approves it.
+create policy "entries: guests add pending" on public.entries for insert to anon
+  with check (user_id is null and status = 'pending');
 
 drop policy if exists "admin moderates" on public.entries;
 drop policy if exists "entries: admin moderates" on public.entries;
@@ -169,7 +186,7 @@ create policy "analytics: admin reads" on public.ayan_analytics for select to au
 -- 4. Table privileges (defence in depth, on top of RLS) -------------------------------
 revoke all on public.entries, public.chat_messages, public.admins, public.ayan_analytics from anon, authenticated;
 grant select on public.entries to anon, authenticated;                                   -- RLS limits which rows
-grant insert (user_id, kind, rating, display_name, body) on public.entries to authenticated; -- cannot set status/created_at
+grant insert (user_id, kind, rating, display_name, body) on public.entries to anon, authenticated; -- cannot set status/created_at
 grant update (status) on public.entries to authenticated;                                -- RLS: admins only
 grant delete on public.entries to authenticated;
 grant select, delete on public.chat_messages to authenticated;
@@ -178,8 +195,11 @@ grant select on public.ayan_analytics to authenticated;                         
 grant usage on sequence public.chat_messages_id_seq to authenticated;
 
 -- 5. Admin and retention -------------------------------------------------------------
--- Replace with the clinic's real email (lower case), then run it. The account must have confirmed its email.
--- insert into public.admins (email) values ('clinic-admin@example.com');
+-- First sign up on the website with the clinic's email. Then replace the address below (lower case) and run it.
+-- Check in Authentication -> Users that this account is really yours (created when you signed up).
+-- insert into public.admins (email, user_id)
+--   select lower(email), id from auth.users where lower(email) = 'clinic-admin@example.com'
+--   on conflict (email) do update set user_id = excluded.user_id;
 
 -- Optional: keep analytics for 90 days only (needs the pg_cron extension, Database -> Extensions).
 -- select cron.schedule('ayan-analytics-retention', '17 3 * * *', $$delete from public.ayan_analytics where created_at < now() - interval '90 days'$$);
@@ -188,7 +208,7 @@ grant usage on sequence public.chat_messages_id_seq to authenticated;
 -- A. RLS must be ON for all four tables (every row should show rls_on = true):
 --      select tablename, rowsecurity as rls_on from pg_tables
 --      where schemaname = 'public' and tablename in ('entries','chat_messages','admins','ayan_analytics');
--- B. Review the policies (expect: 4 on entries, 3 on chat_messages, 1 on ayan_analytics, 0 on admins):
+-- B. Review the policies (expect: 5 on entries, 3 on chat_messages, 1 on ayan_analytics, 0 on admins):
 --      select tablename, policyname, cmd, roles from pg_policies where schemaname = 'public' order by 1, 2;
 -- C. Act as an anonymous visitor. Expect: only approved entries; ayan_analytics returns 0 rows
 --    or "permission denied"; chat_messages and admins say "permission denied":

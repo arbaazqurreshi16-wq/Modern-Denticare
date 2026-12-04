@@ -32,13 +32,23 @@ test.describe("login page with Supabase configured", () => {
     await expect(page.getByRole("button", { name: "Log in" })).toBeEnabled();
   });
 
-  test("reviews page asks visitors to log in before writing", async ({ page }) => {
+  test("visitors can send a review without an account", async ({ page }) => {
+    let sent: unknown;
+    await page.route("**/rest/v1/entries**", (route) => {
+      sent = route.request().postDataJSON();
+      return route.fulfill({ status: 201, body: "" });
+    });
     await page.goto("/reviews");
-    await expect(page.getByText("Please log in to write a review or comment.")).toBeVisible();
+    await page.getByLabel("Rating").selectOption("5");
+    await page.getByLabel("Name to show").fill("Asha");
+    await page.getByLabel("Your review").fill("The visit was explained clearly.");
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(page.getByText("after the clinic approves it")).toBeVisible();
+    expect(sent).toMatchObject({ user_id: null, display_name: "Asha", rating: 5 });
   });
 
   test("account pages are not indexed", async ({ page }) => {
-    for (const path of ["/login", "/signup", "/account"]) {
+    for (const path of ["/login", "/signup", "/account", "/admin/reviews", "/admin/analytics"]) {
       await page.goto(path);
       await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
     }
