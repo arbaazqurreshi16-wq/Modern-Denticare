@@ -166,9 +166,9 @@ const image = (file: string, alt: string): Photo => ({ src: `/images/${file}`, a
 
 export const photos = {
   // The clinic's profile picture (header and home page). Replace the file with a real photo and update this text.
-  profile: image("clinic-profile.jpg", "The Modern Denticare clinic entrance in Rajpardi, with its signboards"),
+  profile: image("clinic-profile.jpg", "The treatment room at Modern Denticare with a dental chair covered in green"),
   hero: image("clinic-3.jpg", "The Modern Denticare building and signboards seen from the road"),
-  trust: image("clinic-1.jpg", "The treatment room with a dental chair covered in green"),
+  trust: image("clinic-4.jpg", "The Modern Denticare clinic entrance in Rajpardi, with its signboards"),
   about: image("clinic-2.jpg", "The waiting area with steel seats and a green wall"),
   contact: image("clinic-3.jpg", "The Modern Denticare building and signboards seen from the road"),
   booking: image("clinic-5.jpg", "The Modern Denticare signboard listing dentures, implants, braces, fillings, extraction, root canal, crowns and whitening"),

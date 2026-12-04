@@ -41,8 +41,8 @@ jobs:
         # typegen creates the route types (PageProps / LayoutProps) that tsc needs.
         run: npx next typegen && npx tsc --noEmit
 
-      - name: Unit and integration tests
-        run: npm run test:unit
+      - name: Unit tests and AYAN evals (no network or API key)
+        run: npx vitest run
 
       - name: Build (Supabase configured with dummy values)
         run: npm run build

@@ -27,10 +27,10 @@ Server Components by default. Add `"use client"` only for state or browser APIs.
 - UI `src/components/AyanChat.tsx`, endpoint `src/app/api/chat/route.ts`, logic `src/lib/ayan/`
 - Uses the Claude API with tools that read only from `clinic.ts`. Without `ANTHROPIC_API_KEY`, or if the API fails, it falls back to keyword replies
 - Keep the key server-side in environment variables. Never commit it or prefix it with `NEXT_PUBLIC_`
-- Urgent wording is checked before any AI call. AYAN must not diagnose, give doses, confirm bookings or ask for personal details
+- Urgent wording (`src/lib/ayan/urgent.ts`: English, Hindi, Gujarati) is checked before any AI call. AYAN must not diagnose, give doses, confirm bookings or ask for personal details
 - Persona text, tips and quiz are in `assistant` in `clinic.ts`
 - The home page section `AyanPromo.tsx` opens the chat with `openAyan()` from `src/lib/ayan/open.ts`
-- The clinic profile picture is `public/images/clinic-profile.jpg` (`photos.profile`), now a real photo of the clinic entrance. Real clinic photos are `clinic-1` to `clinic-5` (private details such as number plates were blurred); service images remain illustrations
+- The clinic profile picture is `public/images/clinic-profile.jpg` (`photos.profile`), now a real photo of the treatment room (certificate on the wall blurred). Real clinic photos are `clinic-1` to `clinic-5` (private details such as number plates were blurred); service images remain illustrations
 
 ## Clinic details
 
@@ -111,8 +111,8 @@ Light green and white. White is the primary surface colour; dark green is used f
 
 ## Accounts, reviews and AYAN memory (Supabase)
 - Optional: needs `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Without them the site builds and works; login/review pages show a "not switched on" notice. Never use the service_role key.
-- Setup: create a Supabase project, run `supabase/schema.sql` in the SQL editor, insert the clinic's email into `admins` (see comment in the file), set Auth Site URL and redirect URL to https://moderndenticare.in.
-- Reviews/comments live in `entries`. Only `status = 'approved'` is public (RLS). The clinic approves at `/admin/reviews`. Authors see their own pending items.
+- Setup: create a Supabase project, run `supabase/schema.sql` in the SQL editor, turn off Authentication → Email → "Confirm email", sign up with the clinic's email and link that account in `admins` (see comment in the file; admin rights use the account id), set Auth Site URL and redirect URL to https://moderndenticare.in.
+- Reviews/comments live in `entries`. Only `status = 'approved'` is public (RLS). The clinic approves at `/admin/reviews`. Visitors can post without an account (`user_id` null; hidden spam field and a shared hourly cap). Signed-in authors see their own pending items.
 - AYAN memory: signed-in visitors' chats are saved in `chat_messages` and reloaded on open; they can delete them (chat header or /account).
 - AYAN "RAG": `src/lib/ayan/knowledge.ts` does keyword (TF-IDF style) retrieval over the clinic's own content; the `search_clinic_knowledge` tool feeds results to the model. It is not vector-embedding search.
 - Keep `/login`, `/signup`, `/account`, `/admin` noindex. Update `/privacy` if data handling changes.
@@ -120,7 +120,8 @@ Light green and white. White is the primary surface colour; dark green is used f
 ## Quality, testing and operations
 - Tests: `npm run test:unit` (Vitest, `tests/unit`), `npm run test:e2e` (Playwright, `tests/e2e`, runs against production builds on ports 3100 and 3101). Before e2e run `npm run build && npm run build:e2e` (or `npm run test:e2e:full`). The AI endpoint is mocked in e2e; unit tests never call the network.
 - `NEXT_PUBLIC_*` values are fixed at build time, so the "Supabase missing" e2e project uses a second build in `.next-unconfigured`.
-- CI: `.github/workflows/ci.yml` (lint, typegen + tsc, unit, build, e2e) with dummy Supabase values; no secrets needed.
+- AYAN evals: `npm run test:evals` (`tests/evals`, fake model, no network). `npx vitest run` runs unit tests and evals
+- CI: `.github/workflows/ci.yml` (lint, typegen + tsc, unit + evals, build, e2e) with dummy Supabase values; no secrets needed.
 - AYAN guardrails: `src/lib/ayan/validate.ts` (payload checks), `ratelimit.ts` (per IP 12/min, per signed-in user 30/min, best-effort per instance), `analytics.ts` (writes `ayan_analytics` via the `ayan_log` / `ayan_feedback` SQL functions; no message text, no user id). Feedback route `/api/chat/feedback`.
 - Database: every table has RLS; see the policy comments and the verification checklist at the bottom of `supabase/schema.sql`. Re-run the whole file after pulling schema changes.
 - Error screens: `src/app/error.tsx`, `global-error.tsx`, `not-found.tsx`. Client calls to Supabase and AYAN must catch failures and show a friendly message (`src/lib/supabase/errors.ts`).

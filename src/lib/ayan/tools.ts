@@ -69,10 +69,8 @@ export function runTool(name: string, input: Record<string, unknown> = {}): Tool
   }
 }
 
-const urgentPattern = /knock(ed)?[\s-]*out|bleed\w*.*(stop|heavy|lot)|(heavy|non[\s-]?stop|uncontrolled).*bleed|(can'?t|cannot|trouble|difficult\w*|hard to)\s*(to\s+)?(breath|swallow)|swell\w*.*(face|eye|neck|throat|spread)|(face|neck|throat|eye).*swell|broken jaw|accident|severe (pain|tooth)|unbearable|fever/i;
-
 /** Checked before any AI call, so urgent advice never depends on a model. */
-export const isUrgent = (text: string) => urgentPattern.test(text);
+export { isUrgent } from "./urgent";
 
 export const urgentReply = {
   reply: `This may need urgent care.\n\n${urgentAdvice.emergency}\n\nKnocked-out or broken tooth: ${urgentAdvice.text}\n\nPlease call the clinic on ${displayPhone} now. If it is closed or you cannot get through, go to a hospital.`,

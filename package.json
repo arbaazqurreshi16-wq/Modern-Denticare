@@ -9,7 +9,8 @@
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "npm run test:unit && npm run test:e2e",
-    "test:unit": "vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:evals": "vitest run tests/evals",
     "test:e2e": "playwright test",
     "build:e2e": "NEXT_DIST_DIR=.next-unconfigured NEXT_PUBLIC_SUPABASE_URL= NEXT_PUBLIC_SUPABASE_ANON_KEY= next build",
     "test:e2e:full": "npm run build && npm run build:e2e && playwright test"
