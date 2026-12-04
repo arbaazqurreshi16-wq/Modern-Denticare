@@ -56,11 +56,11 @@ describe("eval: AI tool handling with a scripted model", () => {
     expect(JSON.stringify(ayan.model.mock.calls[2][0].messages)).toContain("Unknown treatment");
   });
 
-  it("stops after 4 tool rounds and falls back", async () => {
+  it("stops after 5 tool rounds and falls back", async () => {
     const ayan = await loadAyan({ ai: true });
     ayan.model.mockResolvedValue(useTool("list_treatments"));
     const data = await ayan.reply("what treatments do you offer");
-    expect(ayan.model).toHaveBeenCalledTimes(4);
+    expect(ayan.model).toHaveBeenCalledTimes(5);
     expect(data.mode).toBe("basic");
     expect(telemetry().fallback).toBe(true);
   });

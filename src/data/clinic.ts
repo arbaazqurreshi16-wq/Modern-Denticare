@@ -487,7 +487,7 @@ export const testimonials: Testimonial[] = [];
 export const assistant = {
   name: "AYAN",
   greeting: "Hi, I’m AYAN, the Modern Denticare helper. I can explain treatments, check clinic timings, prepare a booking link or quiz you on tooth care. What shall we do?",
-  privacy: "AYAN is an automated helper, not a dentist. Chats may be processed by an AI service, so please don’t type names, phone numbers or medical records.",
+  privacy: "AYAN is an automated helper, not a dentist. Chats may be processed by an AI service, so please don’t type names, phone numbers or medical records in messages. To request a visit, use the booking card: its details go to the clinic, not the AI.",
   suggestions: ["Is the clinic open now?", "Tell me about root canal", "I want to book a visit", "Give me a brushing tip"],
   tips: [
     "Brush twice a day for about 2 minutes with fluoride toothpaste.",

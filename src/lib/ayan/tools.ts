@@ -2,11 +2,12 @@
 import { assistant, clinic, doctors, faqs, locations, services, urgentAdvice } from "@/data/clinic";
 import { days, formatTime, openStatus } from "@/lib/hours";
 import { displayPhone, mapHref, telHref, whatsappHref } from "@/lib/links";
+import { bookingToolDefinitions, checkDraft, clinicHours, logEvent, readInput } from "./booking-tools";
 import { searchKnowledge } from "./knowledge";
-import type { ChatLink } from "./types";
+import type { BookingDraft, ChatLink } from "./types";
 
 /** `topics` names the clinic content a tool used (for analytics). */
-export interface ToolOutput { data: unknown; links: ChatLink[]; topics?: string[] }
+export interface ToolOutput { data: unknown; links: ChatLink[]; topics?: string[]; booking?: BookingDraft }
 
 const findService = (slug: unknown) => services.find((s) => s.slug === slug);
 const slugSchema = { type: "string" as const, enum: services.map((s) => s.slug) };
@@ -16,12 +17,48 @@ export const toolDefinitions = [
   { name: "list_treatments", description: "List the treatments the clinic website describes.", input_schema: noInput },
   { name: "get_treatment", description: "Get details of one treatment: what happens, duration, care before and after, warning signs and common questions.", input_schema: { type: "object" as const, properties: { slug: slugSchema }, required: ["slug"], additionalProperties: false } },
   { name: "get_clinic_info", description: "Get opening hours, whether the clinic is open right now, address, phone, dentist and general FAQs.", input_schema: noInput },
-  { name: "prepare_booking", description: "Give the visitor a link to the appointment request form, optionally with a treatment preselected. This does not book anything.", input_schema: { type: "object" as const, properties: { slug: slugSchema }, additionalProperties: false } },
   { name: "search_clinic_knowledge", description: "Search the clinic's own content (treatments, aftercare, preparation, warning signs, FAQs, hours, dentist) for passages that answer a question. Use an English query. Prefer this for any specific question.", input_schema: { type: "object" as const, properties: { query: { type: "string" as const, maxLength: 200 } }, required: ["query"], additionalProperties: false } },
   { name: "get_tooth_tip", description: "Get a daily tooth care tip.", input_schema: noInput },
+  ...bookingToolDefinitions,
 ];
 
+const problem = (error: string): ToolOutput => ({ data: { error }, links: [] });
+
+/** Runs one tool call. Never throws: a bad call becomes an error the model can explain or retry. */
 export function runTool(name: string, input: Record<string, unknown> = {}): ToolOutput {
+  try {
+    const booking = bookingToolDefinitions.find((t) => t.name === name);
+    if (!booking) return runClinicTool(name, input);
+    const read = readInput(booking.input_schema, input);
+    if (!read.ok) {
+      logEvent("ayan.tool", { name, outcome: "invalid_input" });
+      return problem("Invalid input. Use only the listed fields, as text.");
+    }
+    return runBookingTool(name, read.value as { slug?: string; date?: string; slot?: string });
+  } catch (error) {
+    console.error(`runTool ${name}:`, error instanceof Error ? error.name : "unknown");
+    return problem("That did not work. Suggest calling the clinic.");
+  }
+}
+
+function runBookingTool(name: string, input: { slug?: string; date?: string; slot?: string }): ToolOutput {
+  if (name === "get_clinic_hours") {
+    logEvent("ayan.tool", { name, outcome: "ok" });
+    return { data: clinicHours(input.date), links: [{ label: "Call the clinic", href: telHref }], topics: ["clinic-info"] };
+  }
+  const check = checkDraft(input);
+  logEvent("ayan.tool", { name, outcome: check.ok ? "ok" : "invalid_choice", ...(check.ok ? {} : { fields: Object.keys(check.errors) }) });
+  if (name === "check_booking_request") return { data: { ok: check.ok, errors: check.errors }, links: [], topics: ["booking"] };
+  const slug = check.draft.service;
+  return {
+    data: { note: "A booking card and links are shown to the visitor, who types their own name and phone. Nothing is booked until the clinic confirms.", errors: check.errors },
+    links: [{ label: "Request an appointment", href: slug ? `/book?service=${slug}` : "/book" }, { label: "WhatsApp the clinic", href: whatsappHref() }],
+    topics: ["booking"],
+    booking: check.draft,
+  };
+}
+
+function runClinicTool(name: string, input: Record<string, unknown>): ToolOutput {
   const location = locations[0];
   switch (name) {
     case "list_treatments":
@@ -46,14 +83,6 @@ export function runTool(name: string, input: Record<string, unknown> = {}): Tool
         links: [{ label: "Directions", href: mapHref(location) }, { label: "Call the clinic", href: telHref }],
         topics: ["clinic-info"],
       };
-    case "prepare_booking": {
-      const s = findService(input.slug);
-      return {
-        data: { note: "A link to the request form is shown to the visitor. Nothing is booked until the clinic confirms." },
-        links: [{ label: "Request an appointment", href: s ? `/book?service=${s.slug}` : "/book" }, { label: "WhatsApp the clinic", href: whatsappHref() }],
-        topics: ["booking"],
-      };
-    }
     case "search_clinic_knowledge": {
       const found = searchKnowledge(String(input.query ?? "").slice(0, 200));
       return {

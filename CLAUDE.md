@@ -99,7 +99,7 @@ Light green and white. White is the primary surface colour; dark green is used f
 - Clinic claims (`trustHighlights`, `trustReasons`) are tagged on screen until `confirmed: true`. Set it only after the clinic has checked the wording.
 - Testimonials with `isSample: true` are labelled on screen. Never present invented feedback as real; publish real feedback only with consent.
 - Pictures are local files in `public/images/`; no external image URLs. Never caption illustrations or stock photos as this clinic, its staff or patients.
-- The booking form stores and sends nothing by itself. It validates (`src/lib/booking.ts`), shows a "ready to send" summary, and offers WhatsApp or a call. Never word it as a confirmed booking. Do not add data collection without a privacy notice. AYAN chat text goes to the server and, when a key is set, to the AI provider.
+- The `/book` form stores and sends nothing by itself. It validates (`src/lib/booking.ts`), shows a "ready to send" summary, and offers WhatsApp or a call. Never word it as a confirmed booking. Do not add data collection without a privacy notice. AYAN chat text goes to the server and, when a key is set, to the AI provider.
 
 ## Before launch
 
@@ -113,6 +113,7 @@ Light green and white. White is the primary surface colour; dark green is used f
 - Optional: needs `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Without them the site builds and works; login/review pages show a "not switched on" notice. Never use the service_role key.
 - Setup: create a Supabase project, run `supabase/schema.sql` in the SQL editor, turn off Authentication → Email → "Confirm email", sign up with the clinic's email and link that account in `admins` (see comment in the file; admin rights use the account id), set Auth Site URL and redirect URL to https://moderndenticare.in.
 - Reviews/comments live in `entries`. Only `status = 'approved'` is public (RLS). The clinic approves at `/admin/reviews`. Visitors can post without an account (`user_id` null; hidden spam field and a shared hourly cap). Signed-in authors see their own pending items.
+- Booking requests from chat: typed tools in `src/lib/ayan/booking-tools.ts`. The model may call `get_clinic_hours`, `check_booking_request` and `prepare_booking` (shows `ChatBookingCard`). Only the card posts personal details, to `/api/bookings`, which saves through the `create_booking` SQL function. Never give the model a tool that takes names or phones, never log them, and never word a request as confirmed. Admins manage them at `/admin/bookings`; nothing notifies the clinic
 - Admin analytics at `/admin/analytics`: reads `ayan_analytics` under the same `is_admin` / RLS check as reviews (`src/lib/supabase/useAdmin.ts`). Aggregation is in `src/lib/ayan/stats.ts`. Tokens and cost are estimates from `costAssumptions` there; update it if the model or price changes
 - AYAN memory: signed-in visitors' chats are saved in `chat_messages` and reloaded on open; they can delete them (chat header or /account).
 - AYAN "RAG": `src/lib/ayan/knowledge.ts` does keyword (TF-IDF style) retrieval over the clinic's own content; the `search_clinic_knowledge` tool feeds results to the model. It is not vector-embedding search.

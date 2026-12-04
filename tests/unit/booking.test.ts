@@ -40,6 +40,9 @@ describe("validateBooking", () => {
     expect(validateBooking({ ...good, date: "tomorrow" }, now).date).toBeTruthy();
     expect(validateBooking({ ...good, date: "2030-01-13" }, now).date).toMatch(/closed on Sunday/);
   });
+  it.each(["2030-02-31", "2030-04-31", "2030-13-01", "2030-00-10"])("rejects the impossible date %s", (date) => {
+    expect(validateBooking({ ...good, date }, now).date).toBe("Choose a date.");
+  });
   it("rejects a time of day that has already passed today", () => {
     const afternoon = new Date("2030-01-09T10:00:00Z"); // 15:30 at the clinic
     expect(validateBooking({ ...good, date: "2030-01-09", slot: "morning" }, afternoon).slot).toBeTruthy();

@@ -33,8 +33,15 @@ export function addDays(isoDate: string, count: number) {
   return date.toISOString().slice(0, 10);
 }
 
+/** True only for a date that exists: "2030-02-31" is rejected rather than rolled into March. */
+export function isRealDate(isoDate: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return false;
+  const date = new Date(`${isoDate}T12:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === isoDate;
+}
+
 /** Noon UTC keeps the calendar date the same in every time zone. */
-const weekday = (isoDate: string) => days[(new Date(`${isoDate}T12:00:00Z`).getUTCDay() + 6) % 7];
+export const weekday = (isoDate: string) => days[(new Date(`${isoDate}T12:00:00Z`).getUTCDay() + 6) % 7];
 
 export function validateBooking(values: BookingValues, now = new Date()): BookingErrors {
   const errors: BookingErrors = {};
@@ -50,7 +57,7 @@ export function validateBooking(values: BookingValues, now = new Date()): Bookin
     errors.service = "Choose a treatment, or “Not sure yet”.";
   }
 
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(values.date)) errors.date = "Choose a date.";
+  if (!isRealDate(values.date)) errors.date = "Choose a date.";
   else if (values.date < today.isoDate) errors.date = "Choose today or a later date.";
   else if (values.date > addDays(today.isoDate, booking.maxDaysAhead)) {
     errors.date = `Choose a date within the next ${booking.maxDaysAhead} days.`;

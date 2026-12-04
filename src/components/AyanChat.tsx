@@ -5,10 +5,12 @@ import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "rea
 import { Brain, Lightbulb, RotateCcw, Send, Smile, ThumbsDown, ThumbsUp, Trash2, X } from "lucide-react";
 import { assistant } from "@/data/clinic";
 import { useUser } from "@/lib/supabase/session";
+import { supabaseEnabled } from "@/lib/supabase/config";
 import { openAyanEvent } from "@/lib/ayan/open";
-import { limits, type ChatLink, type ChatMessage, type ChatReply } from "@/lib/ayan/types";
+import { limits, type BookingDraft, type ChatLink, type ChatMessage, type ChatReply } from "@/lib/ayan/types";
+import { ChatBookingCard } from "./ChatBookingCard";
 
-interface Item extends ChatMessage { links?: ChatLink[]; local?: boolean; urgent?: boolean; id?: string; rated?: "up" | "down" }
+interface Item extends ChatMessage { links?: ChatLink[]; local?: boolean; urgent?: boolean; id?: string; rated?: "up" | "down"; booking?: BookingDraft; booked?: boolean }
 
 const greeting: Item = { role: "assistant", content: assistant.greeting, local: true };
 const chip = "min-h-11 rounded-full border border-leaf bg-white px-4 py-2 text-sm font-semibold text-leaf hover:bg-mint-100 disabled:opacity-50";
@@ -79,7 +81,7 @@ export function AyanChat() {
       const data = (await response.json().catch(() => ({}))) as Partial<ChatReply> & { error?: string };
       if (response.status === 429) throw new Error(data.error || "You’re quick! Please wait a moment, or call the clinic.");
       if (!response.ok || !data.reply) throw new Error();
-      answer = { role: "assistant", content: data.reply, links: data.links, urgent: data.mode === "urgent", id: data.id };
+      answer = { role: "assistant", content: data.reply, links: data.links, urgent: data.mode === "urgent", id: data.id, booking: data.booking };
     } catch (error) {
       const offline = typeof navigator !== "undefined" && !navigator.onLine;
       const known = error instanceof Error && error.name === "Error" && error.message;
@@ -183,6 +185,12 @@ export function AyanChat() {
                 </span>
               )}
             </div>
+            {/* Saving needs the database. Without it the links above lead to the form and WhatsApp. */}
+            {item.booking && supabaseEnabled && (
+              <div className="mt-2">
+                <ChatBookingCard draft={item.booking} sent={item.booked} onSent={() => setItems((current) => current.map((x) => (x === item || x.booking === item.booking ? { ...x, booked: true } : x)))} />
+              </div>
+            )}
           </div>
         ))}
         {busy && <p className="text-slate-body motion-safe:animate-pulse">{assistant.name} is typing…</p>}

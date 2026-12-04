@@ -79,6 +79,9 @@ export function AccountPanel() {
             <ButtonLink href="/admin/reviews" variant="secondary">
               Approve reviews
             </ButtonLink>
+            <ButtonLink href="/admin/bookings" variant="secondary">
+              Booking requests
+            </ButtonLink>
             <ButtonLink href="/admin/analytics" variant="secondary">
               Chat analytics
             </ButtonLink>

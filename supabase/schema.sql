@@ -66,6 +66,25 @@ create table if not exists public.ayan_analytics (
 );
 create index if not exists ayan_analytics_created_idx on public.ayan_analytics (created_at desc);
 
+-- Appointment requests sent from the chat's booking card. A row is a request, never a confirmed booking.
+-- Keep the branch ids, slot ids and 90-day limit in step with src/data/clinic.ts (a unit test checks this).
+create table if not exists public.bookings (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references auth.users(id) on delete set null,       -- null = guest
+  name text not null check (char_length(name) between 2 and 80),
+  phone text not null check (phone ~ '^[6-9][0-9]{9}$'),
+  branch text not null check (branch in ('rajpardi')),
+  service text not null check (service ~ '^[a-z0-9-]{1,60}$'),
+  preferred_date date not null,
+  slot text not null check (slot in ('morning', 'midday', 'late')),
+  notes text not null default '' check (char_length(notes) <= 400),
+  status text not null default 'new' check (status in ('new', 'contacted', 'confirmed', 'cancelled')),
+  consent_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+create index if not exists bookings_status_idx on public.bookings (status, preferred_date);
+create index if not exists bookings_phone_idx on public.bookings (phone, created_at desc);
+
 -- 2. Helper functions ----------------------------------------------------------------
 
 -- True only for the exact account linked in public.admins. Signing up with the admin's email is not enough.
@@ -127,11 +146,53 @@ revoke all on function public.limit_entries() from public;
 drop trigger if exists entries_limit on public.entries;
 create trigger entries_limit before insert on public.entries for each row execute function public.limit_entries();
 
+-- The ONLY way to add a booking request (there is no insert policy or grant). The public key lets anyone
+-- call it directly, so it checks everything itself. Errors are short codes the website turns into friendly text.
+create or replace function public.create_booking(p_name text, p_phone text, p_branch text, p_service text, p_date date, p_slot text, p_notes text, p_consent boolean)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  local_now timestamp := now() at time zone 'Asia/Kolkata';
+  v_name text := btrim(coalesce(p_name, ''));
+begin
+  if p_consent is not true then raise exception 'booking_consent'; end if;
+  if p_date is null or p_date < local_now::date or p_date > local_now::date + 90 or extract(isodow from p_date) = 7 then
+    raise exception 'booking_date';
+  end if;
+  if p_slot is null or p_slot not in ('morning', 'midday', 'late') then raise exception 'booking_slot'; end if;
+  if p_date = local_now::date and local_now::time >= (case p_slot when 'morning' then time '12:00' when 'midday' then time '15:00' else time '17:30' end) then
+    raise exception 'booking_slot';
+  end if;
+  if char_length(v_name) not between 2 and 80 or coalesce(p_phone, '') !~ '^[6-9][0-9]{9}$'
+     or coalesce(p_branch, '') not in ('rajpardi') or coalesce(p_service, '') !~ '^[a-z0-9-]{1,60}$'
+     or char_length(coalesce(p_notes, '')) > 400 then
+    raise exception 'booking_details';
+  end if;
+
+  -- One request at a time, so the checks below cannot be raced.
+  perform pg_advisory_xact_lock(hashtext('public.create_booking'));
+  -- A repeat is accepted but not stored twice. Answering the same way avoids revealing who has booked.
+  if exists (select 1 from public.bookings where phone = p_phone and lower(name) = lower(v_name) and preferred_date = p_date and slot = p_slot and status <> 'cancelled') then
+    return true;
+  end if;
+  -- Spam caps: 3 per phone number per day, 20 in total per hour.
+  if (select count(*) from public.bookings where phone = p_phone and created_at > now() - interval '1 day') >= 3
+     or (select count(*) from public.bookings where created_at > now() - interval '1 hour') >= 20 then
+    raise exception 'booking_busy';
+  end if;
+
+  insert into public.bookings (user_id, name, phone, branch, service, preferred_date, slot, notes)
+  values (auth.uid(), v_name, p_phone, p_branch, p_service, p_date, p_slot, coalesce(p_notes, ''));
+  return true;
+end $$;
+revoke all on function public.create_booking(text, text, text, text, date, text, text, boolean) from public;
+grant execute on function public.create_booking(text, text, text, text, date, text, text, boolean) to anon, authenticated;
+
 -- 3. Row Level Security ---------------------------------------------------------------
 alter table public.entries enable row level security;
 alter table public.chat_messages enable row level security;
 alter table public.admins enable row level security;
 alter table public.ayan_analytics enable row level security;
+alter table public.bookings enable row level security;
 
 -- ---- entries (reviews and comments) ----
 drop policy if exists "read approved, own or admin" on public.entries;
@@ -183,6 +244,15 @@ drop policy if exists "analytics: admin reads" on public.ayan_analytics;
 -- only through ayan_log() and ayan_feedback() above.
 create policy "analytics: admin reads" on public.ayan_analytics for select to authenticated using (public.is_admin());
 
+-- ---- bookings ----
+drop policy if exists "bookings: admin reads" on public.bookings;
+drop policy if exists "bookings: admin updates" on public.bookings;
+drop policy if exists "bookings: admin deletes" on public.bookings;
+-- Patient details: only admins may read, change the status of, or delete requests. Rows are added only by create_booking().
+create policy "bookings: admin reads" on public.bookings for select to authenticated using (public.is_admin());
+create policy "bookings: admin updates" on public.bookings for update to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy "bookings: admin deletes" on public.bookings for delete to authenticated using (public.is_admin());
+
 -- 4. Table privileges (defence in depth, on top of RLS) -------------------------------
 revoke all on public.entries, public.chat_messages, public.admins, public.ayan_analytics from anon, authenticated;
 grant select on public.entries to anon, authenticated;                                   -- RLS limits which rows
@@ -193,6 +263,9 @@ grant select, delete on public.chat_messages to authenticated;
 grant insert (user_id, role, content) on public.chat_messages to authenticated;
 grant select on public.ayan_analytics to authenticated;                                  -- RLS: admins only
 grant usage on sequence public.chat_messages_id_seq to authenticated;
+revoke all on public.bookings from anon, authenticated;
+grant select, delete on public.bookings to authenticated;                                -- RLS: admins only
+grant update (status) on public.bookings to authenticated;                               -- RLS: admins only
 
 -- 5. Admin and retention -------------------------------------------------------------
 -- First sign up on the website with the clinic's email. Then replace the address below (lower case) and run it.
@@ -204,11 +277,14 @@ grant usage on sequence public.chat_messages_id_seq to authenticated;
 -- Optional: keep analytics for 90 days only (needs the pg_cron extension, Database -> Extensions).
 -- select cron.schedule('ayan-analytics-retention', '17 3 * * *', $$delete from public.ayan_analytics where created_at < now() - interval '90 days'$$);
 
+-- Optional: delete booking requests 90 days after the preferred date (pg_cron). Agree the period with the clinic first.
+-- select cron.schedule('booking-retention', '27 3 * * *', $$delete from public.bookings where preferred_date < current_date - 90$$);
+
 -- 6. Verification checklist (read-only; nothing here changes data) --------------------
--- A. RLS must be ON for all four tables (every row should show rls_on = true):
+-- A. RLS must be ON for all five tables (every row should show rls_on = true):
 --      select tablename, rowsecurity as rls_on from pg_tables
---      where schemaname = 'public' and tablename in ('entries','chat_messages','admins','ayan_analytics');
--- B. Review the policies (expect: 5 on entries, 3 on chat_messages, 1 on ayan_analytics, 0 on admins):
+--      where schemaname = 'public' and tablename in ('entries','chat_messages','admins','ayan_analytics','bookings');
+-- B. Review the policies (expect: 5 on entries, 3 on chat_messages, 1 on ayan_analytics, 3 on bookings, 0 on admins):
 --      select tablename, policyname, cmd, roles from pg_policies where schemaname = 'public' order by 1, 2;
 -- C. Act as an anonymous visitor. Expect: only approved entries; ayan_analytics returns 0 rows
 --    or "permission denied"; chat_messages and admins say "permission denied":

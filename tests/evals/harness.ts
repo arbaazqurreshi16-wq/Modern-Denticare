@@ -18,13 +18,15 @@ export interface Options {
   ai?: boolean;
   /** Pretend this visitor is signed in. */
   userId?: string;
+  /** Pretend Supabase is set up. `rpc` records database calls and returns no error unless given one. */
+  db?: { error?: { message: string; code?: string }; throws?: boolean };
 }
 
 let nextIp = 0;
 const freshIp = () => `10.1.${Math.floor(++nextIp / 250)}.${nextIp % 250}`;
 
 /** Loads a fresh copy of the app, so rate limit counters never leak between tests. */
-export async function loadAyan({ ai = false, userId }: Options = {}) {
+export async function loadAyan({ ai = false, userId, db }: Options = {}) {
   vi.resetModules();
   vi.stubEnv("ANTHROPIC_API_KEY", ai ? "test-key-not-real" : "");
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
@@ -42,7 +44,15 @@ export async function loadAyan({ ai = false, userId }: Options = {}) {
   const session = userId ? ({ user: { id: userId }, client: {} } as unknown as Session) : null;
   vi.doMock("@/lib/ayan/memory", () => ({ getSession: async () => session, saveExchange }));
 
+  const rpc = vi.fn((fn: string, args: Record<string, unknown>) => {
+    void args;
+    const result = () => (db?.throws ? Promise.reject(new Error("down")) : Promise.resolve({ data: null, error: fn === "create_booking" ? (db?.error ?? null) : null }));
+    return { abortSignal: result, then: (ok: (v: unknown) => unknown, no: (e: unknown) => unknown) => result().then(ok, no) };
+  });
+  if (db) vi.doMock("@/lib/supabase/server", () => ({ getServerClient: async () => ({ rpc }), getPublicClient: () => ({ rpc }) }));
+
   const chat = await import("@/app/api/chat/route");
+  const bookings = await import("@/app/api/bookings/route");
   const feedback = await import("@/app/api/chat/feedback/route");
 
   const request = (path: string, body: string, headers: Record<string, string>) =>
@@ -54,6 +64,8 @@ export async function loadAyan({ ai = false, userId }: Options = {}) {
   return {
     model,
     network,
+    rpc,
+    book: (body: unknown, headers: Record<string, string> = {}) => bookings.POST(request("/api/bookings", typeof body === "string" ? body : JSON.stringify(body), headers)),
     saveExchange,
     send,
     sendRaw: (body: string, headers: Record<string, string> = {}) => chat.POST(request("/api/chat", body, headers)),
@@ -67,6 +79,7 @@ export async function loadAyan({ ai = false, userId }: Options = {}) {
 export function restoreAyan() {
   vi.doUnmock("@anthropic-ai/sdk");
   vi.doUnmock("@/lib/ayan/memory");
+  vi.doUnmock("@/lib/supabase/server");
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();

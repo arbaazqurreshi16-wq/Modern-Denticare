@@ -13,6 +13,7 @@ npx vitest run       # unit tests and evals
 | `validation.test.ts` | Bad input is refused before the model |
 | `rate-limit.test.ts` | Per-address, signed-in and feedback limits; urgent advice is never rate limited |
 | `intent.test.ts` | Booking and clinic questions, model tool calls, fallbacks |
+| `booking.test.ts` | Booking tools, saving requests, and personal details staying away from the model and logs |
 | `fixtures.ts` | Sample messages: add a line to add a case |
 | `harness.ts` | Fake model and session; `fetch` is blocked |
 
