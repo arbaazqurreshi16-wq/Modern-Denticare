@@ -13,6 +13,8 @@ import { UrgentNotice } from "@/components/UrgentNotice";
 import { categories, clinic, doctors, faqs, hero, locations, photos, services, trustHighlights, trustReasons } from "@/data/clinic";
 import { displayPhone, mapHref, telHref, whatsappHref } from "@/lib/links";
 
+export const revalidate = 60;
+
 export default function Home() {
   return (
     <>

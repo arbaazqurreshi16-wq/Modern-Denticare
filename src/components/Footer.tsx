@@ -25,7 +25,7 @@ export function Footer() {
         <nav aria-label="Footer">
           <h2 className="font-semibold">Explore</h2>
           <ul className="mt-2 space-y-1">
-            {[...navLinks, { href: "/book", label: "Book a visit" }, { href: "/credits", label: "Health references" }].map((l) => (
+            {[...navLinks, { href: "/book", label: "Book a visit" }, { href: "/credits", label: "Health references" }, { href: "/privacy", label: "Privacy" }].map((l) => (
               <li key={l.href}><Link href={l.href} className="inline-block py-1 text-slate-body hover:underline">{l.label}</Link></li>
             ))}
           </ul>

@@ -15,25 +15,25 @@ const keywords: [string, RegExp][] = [
   ["check-up-and-cleaning", /check[\s-]?up|clean/i],
 ];
 
-export function basicReply(text: string): { reply: string; links: ChatLink[] } {
+export function basicReply(text: string): { reply: string; links: ChatLink[]; topic?: string } {
   const service = services.find((s) => s.slug === keywords.find(([, p]) => p.test(text))?.[0]);
 
   if (/book|appointment|visit|schedule/i.test(text)) {
-    return { reply: "Happy to help! Fill in the request form, then send it on WhatsApp. Your time is booked only when the clinic confirms.", links: runTool("prepare_booking", { slug: service?.slug }).links };
+    return { reply: "Happy to help! Fill in the request form, then send it on WhatsApp. Your time is booked only when the clinic confirms.", links: runTool("prepare_booking", { slug: service?.slug }).links, topic: "booking" };
   }
   if (/open|close|timing|hour|sunday|address|where|location|direction|phone|number|contact|doctor|dentist/i.test(text)) {
     const { data, links } = runTool("get_clinic_info");
     const info = data as { status: string; address: string; phone: string; hours: string[]; dentists: { name: string; qualifications: string }[] };
-    return { reply: `${info.status}.\n\n${info.hours.join("\n")}\n\n${info.address}\nPhone: ${info.phone}\nDentist: ${info.dentists.map((d) => `${d.name}, ${d.qualifications}`).join("; ")}`, links };
+    return { reply: `${info.status}.\n\n${info.hours.join("\n")}\n\n${info.address}\nPhone: ${info.phone}\nDentist: ${info.dentists.map((d) => `${d.name}, ${d.qualifications}`).join("; ")}`, links, topic: "clinic-info" };
   }
   if (/cost|price|fee|charge/i.test(text)) {
-    return { reply: "The cost depends on what you need. Ask for an estimate after your examination, before treatment begins.", links: runTool("prepare_booking").links };
+    return { reply: "The cost depends on what you need. Ask for an estimate after your examination, before treatment begins.", links: runTool("prepare_booking").links, topic: "pricing" };
   }
-  if (/tip|brush|floss/i.test(text)) return { reply: `Tooth tip: ${(runTool("get_tooth_tip").data as { tip: string }).tip}`, links: [] };
+  if (/tip|brush|floss/i.test(text)) return { reply: `Tooth tip: ${(runTool("get_tooth_tip").data as { tip: string }).tip}`, links: [], topic: "tips" };
   if (service) {
-    return { reply: `${service.name}: ${service.overview}\n\nDuration: ${service.duration}\n\nA dentist needs to examine you to say whether it is right for you.`, links: [...runTool("get_treatment", { slug: service.slug }).links, ...runTool("prepare_booking", { slug: service.slug }).links.slice(0, 1)] };
+    return { reply: `${service.name}: ${service.overview}\n\nDuration: ${service.duration}\n\nA dentist needs to examine you to say whether it is right for you.`, links: [...runTool("get_treatment", { slug: service.slug }).links, ...runTool("prepare_booking", { slug: service.slug }).links.slice(0, 1)], topic: service.slug };
   }
-  if (/treatment|service|offer|help with/i.test(text)) return { reply: `We have information on: ${services.map((s) => s.name).join(", ")}. Which one interests you?`, links: runTool("list_treatments").links };
-  if (/^\s*(hi|hello|hey|namaste|salaam|thanks|thank you)\b/i.test(text)) return { reply: "Hello! 😊 Ask me about treatments, timings or booking, or try the tooth quiz.", links: [] };
+  if (/treatment|service|offer|help with/i.test(text)) return { reply: `We have information on: ${services.map((s) => s.name).join(", ")}. Which one interests you?`, links: runTool("list_treatments").links, topic: "treatments" };
+  if (/^\s*(hi|hello|hey|namaste|salaam|thanks|thank you)\b/i.test(text)) return { reply: "Hello! 😊 Ask me about treatments, timings or booking, or try the tooth quiz.", links: [], topic: "greeting" };
   return { reply: "I’m not sure about that one. Try asking about a treatment, timings, booking or a brushing tip. For advice about your own teeth, please call the clinic.", links: runTool("get_clinic_info").links.slice(1) };
 }

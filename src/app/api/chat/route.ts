@@ -1,58 +1,66 @@
 import { aiReply } from "@/lib/ayan/ai";
+import { logChat } from "@/lib/ayan/analytics";
 import { basicReply } from "@/lib/ayan/basic";
+import { clientIp, sameOrigin, tooManyRequests } from "@/lib/ayan/guard";
+import { getSession, saveExchange, type Session } from "@/lib/ayan/memory";
+import { createRateLimiter } from "@/lib/ayan/ratelimit";
 import { isUrgent, urgentReply } from "@/lib/ayan/tools";
-import { limits, type ChatMessage, type ChatReply } from "@/lib/ayan/types";
+import type { ChatReply } from "@/lib/ayan/types";
+import { maxBodyChars, parseMessages } from "@/lib/ayan/validate";
 
-// Best-effort limit per server instance. Set a spending limit on the API account too.
-const hits = new Map<string, number[]>();
-function tooMany(key: string) {
-  const now = Date.now();
-  if (hits.size > 5000) hits.clear();
-  const recent = (hits.get(key) ?? []).filter((t) => now - t < 60_000);
-  recent.push(now);
-  hits.set(key, recent);
-  return recent.length > 12;
-}
+export const dynamic = "force-dynamic";
 
-function parse(body: unknown): ChatMessage[] | null {
-  const list = (body as { messages?: unknown })?.messages;
-  if (!Array.isArray(list) || !list.length || list.length > limits.messages) return null;
-  const valid = list.every((m, i) =>
-    m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" &&
-    m.content.trim() && m.content.length <= (m.role === "user" ? limits.chars : 2000) &&
-    (i < list.length - 1 || m.role === "user"));
-  return valid ? list.map(({ role, content }) => ({ role, content })) : null;
-}
+// Best-effort, per server instance. Also set a spending limit on the AI account.
+const perIp = createRateLimiter({ limit: 12, windowMs: 60_000 });
+const perSession = createRateLimiter({ limit: 30, windowMs: 60_000 });
 
 const fail = (error: string, status: number) => Response.json({ error }, { status });
 
 export async function POST(request: Request) {
-  const origin = request.headers.get("origin");
-  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-  if (origin && URL.parse(origin)?.host !== host) return fail("Not allowed.", 403);
+  if (!sameOrigin(request)) return fail("Not allowed.", 403);
 
   const raw = await request.text();
-  if (raw.length > 20_000) return fail("Message too long.", 413);
+  if (raw.length > maxBodyChars) return fail("That message is too long.", 413);
   let body: unknown;
   try { body = JSON.parse(raw); } catch { return fail("Invalid request.", 400); }
-  const messages = parse(body);
-  if (!messages) return fail("Invalid request.", 400);
+  const parsed = parseMessages(body);
+  if (!parsed.ok) return fail(parsed.error, 400);
+  const messages = parsed.value;
 
   const text = messages[messages.length - 1].content;
+  const started = Date.now();
+  // Signed-in visitors get their chat saved, so AYAN can remember it next time.
+  const session = await getSession();
+
+  const respond = async (reply: Omit<ChatReply, "id">, meta: { topics: string[]; noMatch: boolean; fallback: boolean }) => {
+    const [id] = await Promise.all([
+      logChat({ mode: reply.mode, latencyMs: Date.now() - started, ...meta }),
+      session ? saveExchange(session as Session, text, reply.reply) : undefined,
+    ]);
+    return Response.json(id ? { ...reply, id } : reply);
+  };
+
   // Urgent advice comes first and is never rate limited.
-  if (isUrgent(text)) return Response.json({ ...urgentReply, mode: "urgent" } satisfies ChatReply);
+  if (isUrgent(text)) return respond({ ...urgentReply, mode: "urgent" }, { topics: ["urgent"], noMatch: false, fallback: false });
 
-  const ip = request.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "local";
-  if (tooMany(ip)) return fail("You’re quick! Please wait a minute, or call the clinic.", 429);
+  const ip = perIp.check(clientIp(request));
+  if (!ip.allowed) return tooManyRequests(ip.retryAfterSec);
+  if (session) {
+    const user = perSession.check(session.user.id);
+    if (!user.allowed) return tooManyRequests(user.retryAfterSec);
+  }
 
-  if (process.env.ANTHROPIC_API_KEY) {
+  const aiEnabled = Boolean(process.env.ANTHROPIC_API_KEY);
+  if (aiEnabled) {
     try {
       // The conversation sent to the API must begin with the visitor.
       const start = messages.findIndex((m) => m.role === "user");
-      return Response.json({ ...(await aiReply(messages.slice(start))), mode: "ai" } satisfies ChatReply);
+      const { topics, ...answer } = await aiReply(messages.slice(start));
+      return await respond({ ...answer, mode: "ai" }, { topics, noMatch: topics.length === 0, fallback: false });
     } catch (error) {
       console.error("AYAN AI error:", error instanceof Error ? error.message : error);
     }
   }
-  return Response.json({ ...basicReply(text), mode: "basic" } satisfies ChatReply);
+  const { topic, ...answer } = basicReply(text);
+  return respond({ ...answer, mode: "basic" }, { topics: topic ? [topic] : [], noMatch: !topic, fallback: aiEnabled });
 }

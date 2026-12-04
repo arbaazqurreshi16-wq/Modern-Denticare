@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { CalendarCheck, Menu, X } from "lucide-react";
 import { clinic, navLinks, photos } from "@/data/clinic";
+import { AuthLinks } from "./AuthLinks";
 import { buttonStyles, container } from "./ui";
 
 export function Header() {
@@ -31,6 +32,7 @@ export function Header() {
         </Link>
         <nav aria-label="Main" className="hidden lg:block"><ul className="flex items-center gap-1">{links}</ul></nav>
         <div className="flex items-center gap-2">
+          <AuthLinks />
           <Link href="/book" className={`${buttonStyles.primary} max-sm:!hidden`}>
             <CalendarCheck aria-hidden className="size-5" /> Book Appointment
           </Link>
@@ -45,6 +47,7 @@ export function Header() {
         <nav id="mobile-menu" aria-label="Mobile" className="border-t border-mint-200 lg:hidden">
           <ul className={`${container} py-3`}>
             {links}
+            <AuthLinks mobile onNavigate={() => setOpen(false)} />
             <li><Link href="/book" onClick={() => setOpen(false)} className={`${buttonStyles.primary} mt-2 w-full`}>Book Appointment</Link></li>
           </ul>
         </nav>

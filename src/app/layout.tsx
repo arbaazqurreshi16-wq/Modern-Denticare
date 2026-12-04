@@ -39,7 +39,7 @@ const jsonLd = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en-IN" data-scroll-behavior="smooth">
-      <body className="antialiased">
+      <body className="antialiased" suppressHydrationWarning>
         <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-leaf focus:px-4 focus:py-3 focus:text-white">Skip to content</a>
         <Header />
         <MovingBanner />

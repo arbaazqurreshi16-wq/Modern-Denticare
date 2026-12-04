@@ -522,5 +522,6 @@ export const navLinks = [
   { href: "/services", label: "Treatments" },
   { href: "/about", label: "Our dentist" },
   { href: "/faqs", label: "FAQs" },
+  { href: "/reviews", label: "Reviews" },
   { href: "/contact", label: "Contact" },
 ];

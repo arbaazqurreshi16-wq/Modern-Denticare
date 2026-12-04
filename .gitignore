@@ -4,3 +4,8 @@ next-env.d.ts
 *.tsbuildinfo
 .env*
 !.env.example
+
+# tests
+/test-results/
+/playwright-report/
+.next-unconfigured
