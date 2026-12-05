@@ -11,7 +11,7 @@ import { friendlyError } from "@/lib/supabase/errors";
 import { DoctorGate } from "../portal/DoctorGate";
 import { Alert, Field } from "../portal/Field";
 import { useRows } from "../portal/useRows";
-import { ButtonLink, buttonStyles } from "../ui";
+import { buttonStyles } from "../ui";
 import { PrivacyReminder } from "./PrivacyReminder";
 
 const empty: CaseValues = { title: "", age: "", sex: "", chief_complaint: "", clinical_notes: "", consent: false };
@@ -73,7 +73,6 @@ function Cases({ client }: { client: SupabaseClient }) {
 
   return (
     <div className="space-y-5">
-      <ButtonLink href="/doctor" variant="secondary">Back to workspace</ButtonLink>
       <div role="group" aria-label="Case status" className="flex flex-wrap gap-2">
         {([...caseStatuses, "all"] as const).map((s) => <button key={s} type="button" aria-pressed={filter === s} onClick={() => setFilter(s)} className={`${filter === s ? buttonStyles.primary : buttonStyles.secondary} capitalize`}>{s}</button>)}
       </div>

@@ -28,3 +28,9 @@
   html { scroll-behavior: auto; }
   * { transition: none !important; }
 }
+
+/* Printing a bill: show only the receipt, not the website around it. */
+@media print {
+  body:has(#receipt) *:not(:has(#receipt)):not(#receipt):not(#receipt *) { display: none !important; }
+  body:has(#receipt) section { padding: 0 !important; }
+}

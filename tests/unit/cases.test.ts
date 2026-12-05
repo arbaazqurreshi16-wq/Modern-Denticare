@@ -92,7 +92,7 @@ describe("schema.sql stays in step with the case module", () => {
     expect(sql).toContain(`(${sexes.join("|")})$`);
   });
   it("gives visitors no access to case data or photos", () => {
-    const section = sql.slice(sql.indexOf("-- ---- clinical_cases, case_comments"), sql.indexOf("-- 4. Table privileges"));
+    const section = sql.slice(sql.indexOf("-- ---- clinical_cases, case_comments"), sql.indexOf("-- ---- Patient records ----\ndrop policy"));
     expect(section.match(/create policy/g)).toHaveLength(13);
     expect(section).not.toMatch(/to (anon|public)\b/);
   });

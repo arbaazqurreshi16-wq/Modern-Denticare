@@ -111,6 +111,14 @@ export const social = {
   instagram: "modern_denticare",
 };
 
+/**
+ * Tax registration, printed on bills. Leave empty unless the clinic is registered for GST:
+ * while it is empty, no tax can be added to an invoice.
+ */
+export const taxDetails = {
+  gstin: "",
+};
+
 /* ---------- Locations and hours ---------- */
 
 const standardDay = { open: "09:30", close: "17:30" };

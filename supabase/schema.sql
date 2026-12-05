@@ -175,6 +175,141 @@ create table if not exists public.case_photos (
 );
 create index if not exists case_photos_case_idx on public.case_photos (case_id, created_at);
 
+-- Patient records and X-ray vault. These hold identifiable health data: approved doctors and admins only.
+-- Kept separate from clinical_cases, which stay anonymised.
+create sequence if not exists public.patient_code_seq;
+
+create table if not exists public.patients (
+  id uuid primary key default gen_random_uuid(),
+  patient_code text not null default '' unique,               -- set by a trigger, never changed
+  full_name text not null check (char_length(full_name) between 2 and 80),
+  phone text not null check (phone ~ '^[+]?[0-9]{6,15}$'),
+  age int not null check (age between 0 and 120),
+  sex text not null check (sex in ('Female', 'Male', 'Other')),
+  blood_group text not null default '' check (blood_group in ('', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-')),
+  clinic_branch text not null check (char_length(clinic_branch) between 2 and 60),
+  allergies text not null default '' check (char_length(allergies) <= 500),
+  medical_history text not null default '' check (char_length(medical_history) <= 4000),
+  consent_confirmed boolean not null check (consent_confirmed),
+  created_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.patient_treatments (
+  id uuid primary key default gen_random_uuid(),
+  patient_id uuid not null references public.patients(id) on delete cascade,
+  doctor_id uuid references auth.users(id) on delete set null,
+  doctor_name text not null default '',
+  tooth_number text not null default '' check (tooth_number ~ '^([1-4][1-8]|[5-8][1-5])?$'),   -- FDI; empty = whole mouth
+  procedure_name text not null check (char_length(procedure_name) between 2 and 120),
+  diagnosis text not null default '' check (char_length(diagnosis) <= 500),
+  treatment_notes text not null default '' check (char_length(treatment_notes) <= 4000),
+  status text not null default 'planned' check (status in ('planned', 'in_progress', 'completed')),
+  visit_date date not null check (visit_date between '1950-01-01' and '2100-12-31'),
+  created_at timestamptz not null default now()
+);
+create index if not exists patient_treatments_patient_idx on public.patient_treatments (patient_id, visit_date desc);
+
+create table if not exists public.patient_xrays (
+  id uuid primary key default gen_random_uuid(),
+  patient_id uuid not null references public.patients(id) on delete cascade,
+  storage_path text not null unique check (
+    storage_path ~ '^[0-9a-f-]{36}/[0-9a-f-]{36}[.](jpg|png|webp)$' and split_part(storage_path, '/', 1) = patient_id::text),
+  modality text not null check (modality in ('rvg', 'opg', 'cbct', 'intraoral', 'other')),
+  tooth_region text not null default '' check (char_length(tooth_region) <= 60),
+  notes text not null default '' check (char_length(notes) <= 500),
+  taken_on date not null check (taken_on between '1950-01-01' and '2100-12-31'),
+  uploaded_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index if not exists patient_xrays_patient_idx on public.patient_xrays (patient_id, taken_on desc);
+
+-- Who added, changed or deleted a patient record. No clinical content. It does not record who viewed.
+create table if not exists public.patient_audit (
+  id bigint generated always as identity primary key,
+  table_name text not null,
+  record_id uuid not null,
+  patient_id uuid not null,                                   -- no foreign key: history outlives the record
+  action text not null,
+  actor_id uuid,
+  actor_name text not null default '',
+  at timestamptz not null default now()
+);
+create index if not exists patient_audit_patient_idx on public.patient_audit (patient_id, at desc);
+
+-- Billing and finance. Invoices are never edited or deleted: money moves only through payments.
+create table if not exists public.clinic_invoice_counters (year int primary key, last_number int not null);
+
+create table if not exists public.clinic_invoices (
+  id uuid primary key default gen_random_uuid(),
+  invoice_number text not null default '' unique,                       -- set by a trigger
+  patient_id uuid references public.patients(id) on delete set null,
+  patient_name text not null check (char_length(patient_name) between 2 and 80),   -- a copy: the bill keeps it
+  patient_phone text not null default '' check (patient_phone = '' or patient_phone ~ '^[+]?[0-9]{6,15}$'),
+  clinic_branch text not null check (char_length(clinic_branch) between 2 and 60),
+  line_items jsonb not null,
+  subtotal numeric(12,2) not null default 0,                            -- totals are calculated by a trigger
+  discount_total numeric(12,2) not null default 0,
+  tax_rate numeric(5,2) not null default 0 check (tax_rate between 0 and 28),
+  tax_amount numeric(12,2) not null default 0,
+  total_amount numeric(12,2) not null default 0,
+  amount_paid numeric(12,2) not null default 0,
+  balance_due numeric(12,2) not null default 0,
+  payment_status text not null default 'unpaid' check (payment_status in ('unpaid', 'partial', 'paid', 'void')),
+  payment_method text check (payment_method in ('cash', 'upi', 'card', 'bank_transfer', 'other')),   -- latest payment
+  gstin text not null default '' check (gstin = '' or gstin ~ '^[0-9]{2}[A-Z0-9]{13}$'),
+  issued_date date not null check (issued_date between '2000-01-01' and '2100-12-31'),
+  notes text not null default '' check (char_length(notes) <= 1000),
+  void_reason text not null default '',
+  created_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists clinic_invoices_date_idx on public.clinic_invoices (issued_date desc, created_at desc);
+
+create table if not exists public.clinic_invoice_payments (
+  id uuid primary key default gen_random_uuid(),
+  invoice_id uuid not null references public.clinic_invoices(id) on delete restrict,
+  amount numeric(12,2) not null check (amount <> 0),                    -- negative = refund
+  payment_method text not null check (payment_method in ('cash', 'upi', 'card', 'bank_transfer', 'other')),
+  paid_on date not null check (paid_on between '2000-01-01' and '2100-12-31'),
+  note text not null default '' check (char_length(note) <= 300),
+  recorded_by uuid references auth.users(id) on delete set null,
+  recorded_by_name text not null default '',
+  created_at timestamptz not null default now()
+);
+create index if not exists clinic_invoice_payments_date_idx on public.clinic_invoice_payments (paid_on);
+create index if not exists clinic_invoice_payments_invoice_idx on public.clinic_invoice_payments (invoice_id);
+
+create table if not exists public.clinic_ledger_entries (
+  id uuid primary key default gen_random_uuid(),
+  entry_type text not null check (entry_type in ('income', 'expense')),
+  category text not null check (category in ('consultations_treatments', 'lab_charges', 'dental_consumables', 'equipment_maintenance', 'rent_utilities', 'salaries_staff', 'marketing_other')),
+  clinic_branch text not null check (char_length(clinic_branch) between 2 and 60),
+  title text not null check (char_length(title) between 2 and 120),
+  vendor_or_source text not null default '' check (char_length(vendor_or_source) <= 120),
+  reference_number text not null default '' check (char_length(reference_number) <= 60),
+  amount numeric(12,2) not null check (amount > 0 and amount <= 100000000),
+  payment_method text not null check (payment_method in ('cash', 'upi', 'card', 'bank_transfer', 'other')),
+  entry_date date not null check (entry_date between '2000-01-01' and '2100-12-31'),
+  notes text not null default '' check (char_length(notes) <= 1000),
+  created_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  constraint ledger_category_fits_type check (
+    case when entry_type = 'income' then category in ('consultations_treatments', 'lab_charges', 'marketing_other')
+         else category <> 'consultations_treatments' end)
+);
+create index if not exists clinic_ledger_date_idx on public.clinic_ledger_entries (entry_date);
+
+-- A copy of every deleted ledger entry.
+create table if not exists public.clinic_ledger_deletions (
+  id bigint generated always as identity primary key,
+  entry jsonb not null,
+  deleted_by uuid,
+  deleted_at timestamptz not null default now()
+);
+
 -- 2. Helper functions ----------------------------------------------------------------
 
 -- True only for the exact account linked in public.admins. Signing up with the admin's email is not enough.
@@ -448,6 +583,236 @@ revoke all on function public.has_phone_number(text), public.can_manage_case(uui
   public.stamp_case_author() from public, anon;
 grant execute on function public.has_phone_number(text), public.can_manage_case(uuid), public.can_manage_case_file(text) to authenticated;
 
+-- ---- Patient records ----
+create or replace function public.stamp_patient() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare v_number text;
+begin
+  new.updated_at := now();
+  if tg_op = 'INSERT' then
+    v_number := nextval('public.patient_code_seq')::text;
+    new.patient_code := 'MD-' || to_char(now() at time zone 'Asia/Kolkata', 'YYYY') || '-' || lpad(v_number, greatest(4, length(v_number)), '0');
+    new.created_by := auth.uid();
+    new.created_at := now();
+  end if;
+  return new;
+end $$;
+
+-- Sets who recorded a treatment or X-ray from the signed-in account.
+create or replace function public.stamp_patient_entry() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then return new; end if;
+  new.created_at := now();
+  if tg_table_name = 'patient_xrays' then
+    new.uploaded_by := auth.uid();
+  else
+    new.doctor_id := auth.uid();
+    new.doctor_name := coalesce((select d.full_name from public.doctor_access d where d.user_id = auth.uid()), 'Clinic admin');
+  end if;
+  return new;
+end $$;
+
+create or replace function public.audit_patient_change() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare r jsonb := to_jsonb(case when tg_op = 'DELETE' then old else new end);
+begin
+  insert into public.patient_audit (table_name, record_id, patient_id, action, actor_id, actor_name)
+  values (tg_table_name, (r->>'id')::uuid, coalesce(r->>'patient_id', r->>'id')::uuid, lower(tg_op), auth.uid(),
+    coalesce((select d.full_name from public.doctor_access d where d.user_id = auth.uid()),
+             case when auth.uid() is null then 'Database maintenance' else 'Clinic admin' end));
+  return null;
+end $$;
+
+drop trigger if exists patients_stamp on public.patients;
+create trigger patients_stamp before insert or update on public.patients for each row execute function public.stamp_patient();
+drop trigger if exists patient_treatments_stamp on public.patient_treatments;
+create trigger patient_treatments_stamp before insert on public.patient_treatments for each row execute function public.stamp_patient_entry();
+drop trigger if exists patient_xrays_stamp on public.patient_xrays;
+create trigger patient_xrays_stamp before insert on public.patient_xrays for each row execute function public.stamp_patient_entry();
+drop trigger if exists patients_audit on public.patients;
+create trigger patients_audit after insert or update or delete on public.patients for each row execute function public.audit_patient_change();
+drop trigger if exists patient_treatments_audit on public.patient_treatments;
+create trigger patient_treatments_audit after insert or update or delete on public.patient_treatments for each row execute function public.audit_patient_change();
+drop trigger if exists patient_xrays_audit on public.patient_xrays;
+create trigger patient_xrays_audit after insert or update or delete on public.patient_xrays for each row execute function public.audit_patient_change();
+
+-- Directory search by name, patient code or phone. Runs as the caller, so row level security applies.
+-- The search text travels in the request body, not the address, and is never treated as a pattern.
+create or replace function public.search_patients(p_query text, p_branch text) returns setof public.patients
+language sql stable security invoker set search_path = '' as $$
+  with q as (select lower(btrim(coalesce(p_query, ''))) as text, regexp_replace(coalesce(p_query, ''), '[^0-9]', '', 'g') as digits)
+  select p.* from public.patients p, q
+  where (coalesce(p_branch, '') = '' or p.clinic_branch = p_branch)
+    and (q.text = ''
+      or strpos(lower(p.full_name), q.text) > 0
+      or strpos(lower(p.patient_code), q.text) > 0
+      or (length(q.digits) >= 4 and q.text ~ '^[0-9 ()+-]+$' and strpos(p.phone, q.digits) > 0))
+  order by p.updated_at desc
+  limit 51;
+$$;
+
+create or replace function public.can_add_xray_file(p_name text) returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if p_name is null or p_name !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f-]{36}[.](jpg|png|webp)$' then return false; end if;
+  return public.is_approved_doctor() and exists (select 1 from public.patients p where p.id = split_part(p_name, '/', 1)::uuid);
+end $$;
+
+revoke all on sequence public.patient_code_seq from public, anon, authenticated;
+revoke all on function public.stamp_patient(), public.stamp_patient_entry(), public.audit_patient_change(),
+  public.search_patients(text, text), public.can_add_xray_file(text) from public, anon;
+grant execute on function public.search_patients(text, text), public.can_add_xray_file(text) to authenticated;
+
+-- ---- Billing ----
+-- Checks the line items, calculates every total and gives the next invoice number. Whatever totals,
+-- status or number the browser sends are ignored.
+create or replace function public.prepare_invoice() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  item jsonb;
+  v_items jsonb := '[]'::jsonb;
+  v_description text; v_tooth text; v_qty numeric; v_price numeric; v_discount numeric;
+  v_subtotal numeric := 0; v_discounts numeric := 0;
+  v_year int; v_number int;
+begin
+  if new.line_items is null or jsonb_typeof(new.line_items) <> 'array' or jsonb_array_length(new.line_items) not between 1 and 50 then
+    raise exception 'invoice_items';
+  end if;
+  for item in select value from jsonb_array_elements(new.line_items) loop
+    if jsonb_typeof(item) <> 'object' or jsonb_typeof(item->'qty') is distinct from 'number'
+       or jsonb_typeof(item->'unit_price') is distinct from 'number' or jsonb_typeof(item->'discount') is distinct from 'number' then
+      raise exception 'invoice_items';
+    end if;
+    v_description := btrim(coalesce(item->>'description', ''));
+    v_tooth := coalesce(item->>'tooth_number', '');
+    v_qty := (item->>'qty')::numeric; v_price := (item->>'unit_price')::numeric; v_discount := (item->>'discount')::numeric;
+    if char_length(v_description) not between 1 and 200 or v_tooth !~ '^([1-4][1-8]|[5-8][1-5])?$'
+       or v_qty <> trunc(v_qty) or v_qty not between 1 and 999
+       or v_price <> round(v_price, 2) or v_price not between 0 and 1000000
+       or v_discount <> round(v_discount, 2) or v_discount < 0 or v_discount > v_qty * v_price then
+      raise exception 'invoice_items';
+    end if;
+    v_subtotal := v_subtotal + v_qty * v_price;
+    v_discounts := v_discounts + v_discount;
+    v_items := v_items || jsonb_build_object('description', v_description, 'tooth_number', v_tooth, 'qty', v_qty, 'unit_price', v_price, 'discount', v_discount);
+  end loop;
+  if new.issued_date > (now() at time zone 'Asia/Kolkata')::date then raise exception 'invoice_date'; end if;
+  if new.tax_rate > 0 and new.gstin = '' then raise exception 'invoice_gstin'; end if;
+
+  new.line_items := v_items;
+  new.subtotal := v_subtotal;
+  new.discount_total := v_discounts;
+  new.tax_amount := round((v_subtotal - v_discounts) * new.tax_rate / 100, 2);
+  new.total_amount := v_subtotal - v_discounts + new.tax_amount;
+  new.amount_paid := 0;
+  new.balance_due := new.total_amount;
+  new.payment_status := case when new.total_amount = 0 then 'paid' else 'unpaid' end;
+  new.payment_method := null;
+  new.void_reason := '';
+  new.created_by := auth.uid();
+  new.created_at := now();
+  new.updated_at := now();
+
+  -- The counter row stays locked until the invoice is saved, so numbers run in order without repeats.
+  v_year := extract(year from new.issued_date)::int;
+  insert into public.clinic_invoice_counters as c (year, last_number) values (v_year, 1)
+  on conflict (year) do update set last_number = c.last_number + 1
+  returning c.last_number into v_number;
+  new.invoice_number := 'INV-' || v_year || '-' || lpad(v_number::text, greatest(4, length(v_number::text)), '0');
+  return new;
+end $$;
+drop trigger if exists clinic_invoices_prepare on public.clinic_invoices;
+create trigger clinic_invoices_prepare before insert on public.clinic_invoices for each row execute function public.prepare_invoice();
+
+-- Records a payment (approved doctors) or a refund as a negative amount (admin only).
+create or replace function public.record_invoice_payment(p_invoice uuid, p_amount numeric, p_method text, p_date date, p_note text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare
+  v public.clinic_invoices;
+  v_paid numeric;
+  v_status text;
+  v_note text := btrim(coalesce(p_note, ''));
+begin
+  if not public.is_approved_doctor() then raise exception 'billing_forbidden'; end if;
+  select * into v from public.clinic_invoices i where i.id = p_invoice for update;
+  if not found then raise exception 'billing_missing'; end if;
+  if v.payment_status = 'void' then raise exception 'billing_void'; end if;
+  if p_amount is null or p_amount = 0 or p_amount <> round(p_amount, 2) then raise exception 'billing_amount'; end if;
+  if p_amount > v.balance_due or -p_amount > v.amount_paid then raise exception 'billing_amount'; end if;
+  if p_amount < 0 and not public.is_admin() then raise exception 'billing_forbidden'; end if;
+  if p_amount < 0 and v_note = '' then raise exception 'billing_reason'; end if;
+  if p_date is null or p_date > (now() at time zone 'Asia/Kolkata')::date then raise exception 'billing_date'; end if;
+  insert into public.clinic_invoice_payments (invoice_id, amount, payment_method, paid_on, note, recorded_by, recorded_by_name)
+  values (v.id, p_amount, p_method, p_date, v_note, auth.uid(),
+    coalesce((select d.full_name from public.doctor_access d where d.user_id = auth.uid()), 'Clinic admin'));
+  v_paid := v.amount_paid + p_amount;
+  v_status := case when v.total_amount - v_paid <= 0 then 'paid' when v_paid > 0 then 'partial' else 'unpaid' end;
+  update public.clinic_invoices
+  set amount_paid = v_paid, balance_due = v.total_amount - v_paid, payment_status = v_status,
+      payment_method = case when p_amount > 0 then p_method else payment_method end, updated_at = now()
+  where id = v.id;
+  return v_status;
+end $$;
+
+-- Voids a wrong invoice (its creator or an admin). Money already taken must be refunded first.
+create or replace function public.void_invoice(p_invoice uuid, p_reason text) returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare
+  v public.clinic_invoices;
+  v_reason text := btrim(coalesce(p_reason, ''));
+begin
+  if not public.is_approved_doctor() then raise exception 'billing_forbidden'; end if;
+  select * into v from public.clinic_invoices i where i.id = p_invoice for update;
+  if not found then raise exception 'billing_missing'; end if;
+  if not (public.is_admin() or v.created_by = auth.uid()) then raise exception 'billing_forbidden'; end if;
+  if v.payment_status = 'void' then raise exception 'billing_void'; end if;
+  if v.amount_paid <> 0 then raise exception 'billing_refund_first'; end if;
+  if char_length(v_reason) not between 3 and 300 then raise exception 'billing_reason'; end if;
+  update public.clinic_invoices set payment_status = 'void', balance_due = 0, void_reason = v_reason, updated_at = now() where id = v.id;
+  return true;
+end $$;
+
+create or replace function public.search_invoices(p_query text, p_branch text, p_status text) returns setof public.clinic_invoices
+language sql stable security invoker set search_path = '' as $$
+  select i.* from public.clinic_invoices i
+  where (coalesce(p_branch, '') = '' or i.clinic_branch = p_branch)
+    and (coalesce(p_status, '') = '' or i.payment_status = p_status)
+    and (btrim(coalesce(p_query, '')) = ''
+      or strpos(lower(i.patient_name), lower(btrim(p_query))) > 0
+      or strpos(lower(i.invoice_number), lower(btrim(p_query))) > 0
+      or (btrim(p_query) ~ '^[0-9 ()+-]+$' and length(regexp_replace(p_query, '[^0-9]', '', 'g')) >= 4
+          and strpos(i.patient_phone, regexp_replace(p_query, '[^0-9]', '', 'g')) > 0))
+  order by i.issued_date desc, i.created_at desc
+  limit 101;
+$$;
+
+-- ---- Finance ledger ----
+create or replace function public.stamp_ledger() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then return new; end if;
+  if new.entry_date > (now() at time zone 'Asia/Kolkata')::date then raise exception 'ledger_date'; end if;
+  new.created_by := auth.uid();
+  new.created_at := now();
+  return new;
+end $$;
+create or replace function public.keep_deleted_ledger() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.clinic_ledger_deletions (entry, deleted_by) values (to_jsonb(old), auth.uid());
+  return null;
+end $$;
+drop trigger if exists clinic_ledger_stamp on public.clinic_ledger_entries;
+create trigger clinic_ledger_stamp before insert on public.clinic_ledger_entries for each row execute function public.stamp_ledger();
+drop trigger if exists clinic_ledger_keep on public.clinic_ledger_entries;
+create trigger clinic_ledger_keep after delete on public.clinic_ledger_entries for each row execute function public.keep_deleted_ledger();
+
+revoke all on function public.prepare_invoice(), public.record_invoice_payment(uuid, numeric, text, date, text), public.void_invoice(uuid, text),
+  public.search_invoices(text, text, text), public.stamp_ledger(), public.keep_deleted_ledger() from public, anon;
+grant execute on function public.record_invoice_payment(uuid, numeric, text, date, text), public.void_invoice(uuid, text),
+  public.search_invoices(text, text, text) to authenticated;
+
 -- 3. Row Level Security ---------------------------------------------------------------
 alter table public.entries enable row level security;
 alter table public.chat_messages enable row level security;
@@ -461,6 +826,15 @@ alter table public.restock_items enable row level security;
 alter table public.clinical_cases enable row level security;
 alter table public.case_comments enable row level security;
 alter table public.case_photos enable row level security;
+alter table public.patients enable row level security;
+alter table public.patient_treatments enable row level security;
+alter table public.patient_xrays enable row level security;
+alter table public.patient_audit enable row level security;
+alter table public.clinic_invoice_counters enable row level security;
+alter table public.clinic_invoices enable row level security;
+alter table public.clinic_invoice_payments enable row level security;
+alter table public.clinic_ledger_entries enable row level security;
+alter table public.clinic_ledger_deletions enable row level security;
 
 -- ---- entries (reviews and comments) ----
 drop policy if exists "read approved, own or admin" on public.entries;
@@ -591,6 +965,73 @@ create policy "case photos: case author or admin uploads" on storage.objects for
 create policy "case photos: case author or admin deletes" on storage.objects for delete to authenticated
   using (bucket_id = 'case-photos' and (public.is_admin() or public.can_manage_case_file(name)));
 
+-- ---- Patient records ----
+drop policy if exists "patients: approved doctors read" on public.patients;
+drop policy if exists "patients: approved doctors add" on public.patients;
+drop policy if exists "patients: approved doctors update" on public.patients;
+drop policy if exists "patients: admin deletes" on public.patients;
+create policy "patients: approved doctors read" on public.patients for select to authenticated using (public.is_approved_doctor());
+create policy "patients: approved doctors add" on public.patients for insert to authenticated with check (public.is_approved_doctor());
+create policy "patients: approved doctors update" on public.patients for update to authenticated using (public.is_approved_doctor()) with check (public.is_approved_doctor());
+create policy "patients: admin deletes" on public.patients for delete to authenticated using (public.is_admin());
+
+drop policy if exists "treatments: approved doctors read" on public.patient_treatments;
+drop policy if exists "treatments: approved doctors add" on public.patient_treatments;
+drop policy if exists "treatments: author or admin updates" on public.patient_treatments;
+drop policy if exists "treatments: admin deletes" on public.patient_treatments;
+create policy "treatments: approved doctors read" on public.patient_treatments for select to authenticated using (public.is_approved_doctor());
+create policy "treatments: approved doctors add" on public.patient_treatments for insert to authenticated with check (public.is_approved_doctor());
+create policy "treatments: author or admin updates" on public.patient_treatments for update to authenticated
+  using (public.is_approved_doctor() and (doctor_id = auth.uid() or public.is_admin()))
+  with check (public.is_approved_doctor() and (doctor_id = auth.uid() or public.is_admin()));
+create policy "treatments: admin deletes" on public.patient_treatments for delete to authenticated using (public.is_admin());
+
+drop policy if exists "xrays: approved doctors read" on public.patient_xrays;
+drop policy if exists "xrays: approved doctors add" on public.patient_xrays;
+drop policy if exists "xrays: uploader or admin deletes" on public.patient_xrays;
+create policy "xrays: approved doctors read" on public.patient_xrays for select to authenticated using (public.is_approved_doctor());
+create policy "xrays: approved doctors add" on public.patient_xrays for insert to authenticated with check (public.is_approved_doctor());
+create policy "xrays: uploader or admin deletes" on public.patient_xrays for delete to authenticated
+  using (public.is_approved_doctor() and (uploaded_by = auth.uid() or public.is_admin()));
+
+drop policy if exists "audit: admin reads" on public.patient_audit;
+create policy "audit: admin reads" on public.patient_audit for select to authenticated using (public.is_admin());
+
+-- ---- Private X-ray vault ----
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('clinical-xray-vault', 'clinical-xray-vault', false, 10485760, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "xray vault: approved doctors read" on storage.objects;
+drop policy if exists "xray vault: approved doctors upload" on storage.objects;
+drop policy if exists "xray vault: uploader or admin deletes" on storage.objects;
+create policy "xray vault: approved doctors read" on storage.objects for select to authenticated
+  using (bucket_id = 'clinical-xray-vault' and public.is_approved_doctor());
+create policy "xray vault: approved doctors upload" on storage.objects for insert to authenticated
+  with check (bucket_id = 'clinical-xray-vault' and public.can_add_xray_file(name));
+create policy "xray vault: uploader or admin deletes" on storage.objects for delete to authenticated
+  using (bucket_id = 'clinical-xray-vault' and (public.is_admin() or (public.is_approved_doctor() and owner_id = auth.uid()::text)));
+
+-- ---- Billing and finance ----
+-- No update or delete policy on invoices or payments: they change only through the functions above.
+drop policy if exists "invoices: approved doctors read" on public.clinic_invoices;
+drop policy if exists "invoices: approved doctors add" on public.clinic_invoices;
+create policy "invoices: approved doctors read" on public.clinic_invoices for select to authenticated using (public.is_approved_doctor());
+create policy "invoices: approved doctors add" on public.clinic_invoices for insert to authenticated with check (public.is_approved_doctor());
+drop policy if exists "payments: approved doctors read" on public.clinic_invoice_payments;
+create policy "payments: approved doctors read" on public.clinic_invoice_payments for select to authenticated using (public.is_approved_doctor());
+
+-- The finance ledger (including salaries) is for the admin only. To open it to every approved doctor,
+-- replace is_admin() with is_approved_doctor() in these three policies.
+drop policy if exists "ledger: admin reads" on public.clinic_ledger_entries;
+drop policy if exists "ledger: admin adds" on public.clinic_ledger_entries;
+drop policy if exists "ledger: admin deletes" on public.clinic_ledger_entries;
+create policy "ledger: admin reads" on public.clinic_ledger_entries for select to authenticated using (public.is_admin());
+create policy "ledger: admin adds" on public.clinic_ledger_entries for insert to authenticated with check (public.is_admin());
+create policy "ledger: admin deletes" on public.clinic_ledger_entries for delete to authenticated using (public.is_admin());
+drop policy if exists "ledger deletions: admin reads" on public.clinic_ledger_deletions;
+create policy "ledger deletions: admin reads" on public.clinic_ledger_deletions for select to authenticated using (public.is_admin());
+
 -- 4. Table privileges (defence in depth, on top of RLS) -------------------------------
 revoke all on public.entries, public.chat_messages, public.admins, public.ayan_analytics from anon, authenticated;
 grant select on public.entries to anon, authenticated;                                   -- RLS limits which rows
@@ -618,6 +1059,21 @@ grant insert (title, patient_age_sex, chief_complaint, clinical_notes, consent_c
 grant update (status) on public.clinical_cases to authenticated;
 grant insert (case_id, body) on public.case_comments to authenticated;
 grant insert (case_id, storage_path, caption) on public.case_photos to authenticated;
+revoke all on public.patients, public.patient_treatments, public.patient_xrays, public.patient_audit from anon, authenticated;
+grant select, delete on public.patients, public.patient_treatments, public.patient_xrays to authenticated; -- RLS limits which rows
+grant insert (full_name, phone, age, sex, blood_group, clinic_branch, allergies, medical_history, consent_confirmed) on public.patients to authenticated;
+grant update (full_name, phone, age, sex, blood_group, clinic_branch, allergies, medical_history) on public.patients to authenticated;
+grant insert (patient_id, tooth_number, procedure_name, diagnosis, treatment_notes, status, visit_date) on public.patient_treatments to authenticated;
+grant update (tooth_number, procedure_name, diagnosis, treatment_notes, status, visit_date) on public.patient_treatments to authenticated;
+grant insert (patient_id, storage_path, modality, tooth_region, notes, taken_on) on public.patient_xrays to authenticated;
+grant select on public.patient_audit to authenticated;                                    -- RLS: admins only
+revoke all on public.clinic_invoice_counters, public.clinic_invoices, public.clinic_invoice_payments,
+  public.clinic_ledger_entries, public.clinic_ledger_deletions from anon, authenticated;
+grant select on public.clinic_invoices, public.clinic_invoice_payments to authenticated;
+grant insert (patient_id, patient_name, patient_phone, clinic_branch, line_items, tax_rate, gstin, issued_date, notes) on public.clinic_invoices to authenticated;
+grant select, delete on public.clinic_ledger_entries to authenticated;                   -- RLS: admins only
+grant insert (entry_type, category, clinic_branch, title, vendor_or_source, reference_number, amount, payment_method, entry_date, notes) on public.clinic_ledger_entries to authenticated;
+grant select on public.clinic_ledger_deletions to authenticated;                          -- RLS: admins only
 
 -- 5. Admin and retention -------------------------------------------------------------
 -- First sign up on the website with the clinic's email. Then replace the address below (lower case) and run it.
@@ -633,14 +1089,19 @@ grant insert (case_id, storage_path, caption) on public.case_photos to authentic
 -- select cron.schedule('booking-retention', '27 3 * * *', $$delete from public.bookings where preferred_date < current_date - 90$$);
 
 -- 6. Verification checklist (read-only; nothing here changes data) --------------------
--- A. RLS must be ON for all twelve tables (every row should show rls_on = true):
+-- A. RLS must be ON for all twenty-one tables (every row should show rls_on = true):
 --      select tablename, rowsecurity as rls_on from pg_tables
 --      where schemaname = 'public' and tablename in ('entries','chat_messages','admins','ayan_analytics','bookings',
 --        'doctor_access','doctor_invites','clinic_contacts','restock_items',
---        'clinical_cases','case_comments','case_photos');
+--        'clinical_cases','case_comments','case_photos',
+--        'patients','patient_treatments','patient_xrays','patient_audit',
+--        'clinic_invoice_counters','clinic_invoices','clinic_invoice_payments','clinic_ledger_entries','clinic_ledger_deletions');
 -- B. Review the policies (expect: 5 on entries, 3 on chat_messages, 1 on ayan_analytics, 3 on bookings, 1 on doctor_access,
 --    4 on clinic_contacts, 4 on restock_items, 4 on clinical_cases, 3 on case_comments,
---    3 on case_photos, 0 on admins and doctor_invites):
+--    3 on case_photos, 4 on patients,
+--    4 on patient_treatments, 3 on patient_xrays, 1 on patient_audit, 2 on clinic_invoices,
+--    1 on clinic_invoice_payments, 3 on clinic_ledger_entries, 1 on clinic_ledger_deletions,
+--    0 on admins, doctor_invites and clinic_invoice_counters):
 --      select tablename, policyname, cmd, roles from pg_policies where schemaname = 'public' order by 1, 2;
 -- C. Act as an anonymous visitor. Expect: only approved entries; ayan_analytics returns 0 rows
 --    or "permission denied"; chat_messages and admins say "permission denied":
@@ -662,4 +1123,5 @@ grant insert (case_id, storage_path, caption) on public.case_photos to authentic
 -- F. Anon cannot approve: in the browser console of the site (logged out), an update on entries must change 0 rows.
 --    Storage: "select id, public from storage.buckets where id = 'case-photos';" must show public = false, and
 --    Storage -> Policies should show 3 "case photos" policies. Remove any other policy that covers this bucket.
+--    The same applies to 'clinical-xray-vault': public = false, with 3 "xray vault" policies.
 -- G. Security advisor: Database -> Advisors -> Security. Expect no "RLS disabled" warnings for these tables.

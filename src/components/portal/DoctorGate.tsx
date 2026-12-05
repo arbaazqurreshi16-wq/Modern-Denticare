@@ -8,6 +8,7 @@ import { AdminNav } from "../AdminNav";
 import { SetupNotice } from "../SetupNotice";
 import { ButtonLink } from "../ui";
 import { AccessCard } from "./AccessCard";
+import { DoctorNav } from "./DoctorNav";
 
 /** Renders its content only for an approved doctor or admin. Shared by every workspace page. */
 export function DoctorGate({ children }: { children: (access: { client: SupabaseClient; user: User; admin: boolean }) => ReactNode }) {
@@ -20,5 +21,5 @@ export function DoctorGate({ children }: { children: (access: { client: Supabase
   if (approved === null) return <p role="status">Checking access…</p>;
   if (!approved) return <AccessCard client={client} user={user} onApproved={recheck} />;
 
-  return <div>{admin && <AdminNav />}{children({ client, user, admin: admin === true })}</div>;
+  return <div>{admin && <div className="print:hidden"><AdminNav /></div>}<DoctorNav admin={admin === true} />{children({ client, user, admin: admin === true })}</div>;
 }
