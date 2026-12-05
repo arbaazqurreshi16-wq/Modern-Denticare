@@ -103,6 +103,14 @@ export const contact = {
   whatsappGreeting: "Hello Modern Denticare, I would like to book an appointment.",
 };
 
+/**
+ * Social media. Put the clinic's Instagram name here (for example "yourclinicname", "@yourclinicname"
+ * or the full profile address). While it is empty, no Instagram link is shown anywhere.
+ */
+export const social = {
+  instagram: "modern_denticare",
+};
+
 /* ---------- Locations and hours ---------- */
 
 const standardDay = { open: "09:30", close: "17:30" };

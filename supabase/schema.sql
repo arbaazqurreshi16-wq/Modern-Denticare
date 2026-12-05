@@ -133,6 +133,48 @@ create table if not exists public.restock_items (
 );
 create index if not exists restock_items_status_idx on public.restock_items (status, updated_at desc);
 
+-- Clinical case discussions. Anonymised records only: no patient names or contact details.
+-- Text that looks like a phone number is refused (the same pattern is in src/lib/portal/cases.ts).
+create or replace function public.has_phone_number(p_text text) returns boolean
+language sql immutable set search_path = '' as $$
+  select translate(coalesce(p_text, ''), '०१२३४५६७८९૦૧૨૩૪૫૬૭૮૯', '01234567890123456789')
+    ~ '(^|[^0-9])([0-9]{10,}|[6-9][0-9]{4}[ .-][0-9]{5}|[6-9][0-9]{2}[ .-][0-9]{3}[ .-][0-9]{4}|0[0-9]{2,4}[ -][0-9]{6,8}|[+][0-9][0-9 ()-]{8,}[0-9])($|[^0-9])';
+$$;
+
+create table if not exists public.clinical_cases (
+  id uuid primary key default gen_random_uuid(),
+  author_id uuid references auth.users(id) on delete set null,   -- set by a trigger
+  author_name text not null default '',
+  title text not null check (char_length(title) between 3 and 120 and not public.has_phone_number(title)),
+  patient_age_sex text not null check (patient_age_sex ~ '^(1[01][0-9]|120|[1-9]?[0-9]) / (Female|Male|Other)$'),
+  chief_complaint text not null check (char_length(chief_complaint) between 3 and 300 and not public.has_phone_number(chief_complaint)),
+  clinical_notes text not null default '' check (char_length(clinical_notes) <= 4000 and not public.has_phone_number(clinical_notes)),
+  consent_confirmed boolean not null check (consent_confirmed),  -- patient agreed and identifying details removed
+  status text not null default 'open' check (status in ('open', 'resolved')),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.case_comments (
+  id uuid primary key default gen_random_uuid(),
+  case_id uuid not null references public.clinical_cases(id) on delete cascade,
+  author_id uuid references auth.users(id) on delete set null,
+  author_name text not null default '',
+  body text not null check (char_length(body) between 1 and 2000 and not public.has_phone_number(body)),
+  created_at timestamptz not null default now()
+);
+create index if not exists case_comments_case_idx on public.case_comments (case_id, created_at);
+
+create table if not exists public.case_photos (
+  id uuid primary key default gen_random_uuid(),
+  case_id uuid not null references public.clinical_cases(id) on delete cascade,
+  storage_path text not null unique check (
+    storage_path ~ '^[0-9a-f-]{36}/[0-9a-f-]{36}[.](jpg|png|webp)$' and split_part(storage_path, '/', 1) = case_id::text),
+  caption text not null default '' check (char_length(caption) <= 200 and not public.has_phone_number(caption)),
+  uploaded_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index if not exists case_photos_case_idx on public.case_photos (case_id, created_at);
+
 -- 2. Helper functions ----------------------------------------------------------------
 
 -- True only for the exact account linked in public.admins. Signing up with the admin's email is not enough.
@@ -361,6 +403,51 @@ revoke all on function public.is_approved_doctor(), public.request_doctor_access
 grant execute on function public.is_approved_doctor(), public.request_doctor_access(text), public.claim_doctor_invite(text),
   public.admin_invite_doctor(text, text, text), public.admin_set_doctor_access(uuid, text, text) to authenticated;
 
+-- ---- Case discussions ----
+-- Who may change a case and its photos: its author (while still approved) or an admin.
+create or replace function public.can_manage_case(p_case uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select public.is_approved_doctor()
+     and exists (select 1 from public.clinical_cases c where c.id = p_case and (c.author_id = auth.uid() or public.is_admin()));
+$$;
+
+-- A photo file lives at <case id>/<random id>.<ext>. Anything else is refused.
+create or replace function public.can_manage_case_file(p_name text) returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if p_name is null or p_name !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f-]{36}[.](jpg|png|webp)$' then return false; end if;
+  return public.can_manage_case(split_part(p_name, '/', 1)::uuid);
+end $$;
+
+-- Sets the author from the signed-in account, so the browser cannot post as someone else.
+create or replace function public.stamp_case_author() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_name text := coalesce((select d.full_name from public.doctor_access d where d.user_id = auth.uid()), 'Clinic admin');
+begin
+  if auth.uid() is null then return new; end if;
+  new.created_at := now();
+  if tg_table_name = 'case_photos' then
+    new.uploaded_by := auth.uid();
+    perform pg_advisory_xact_lock(hashtext(new.case_id::text));
+    if (select count(*) from public.case_photos p where p.case_id = new.case_id) >= 12 then raise exception 'case_photo_limit'; end if;
+  else
+    new.author_id := auth.uid();
+    new.author_name := v_name;
+  end if;
+  return new;
+end $$;
+drop trigger if exists clinical_cases_stamp on public.clinical_cases;
+create trigger clinical_cases_stamp before insert on public.clinical_cases for each row execute function public.stamp_case_author();
+drop trigger if exists case_comments_stamp on public.case_comments;
+create trigger case_comments_stamp before insert on public.case_comments for each row execute function public.stamp_case_author();
+drop trigger if exists case_photos_stamp on public.case_photos;
+create trigger case_photos_stamp before insert on public.case_photos for each row execute function public.stamp_case_author();
+
+revoke all on function public.has_phone_number(text), public.can_manage_case(uuid), public.can_manage_case_file(text),
+  public.stamp_case_author() from public, anon;
+grant execute on function public.has_phone_number(text), public.can_manage_case(uuid), public.can_manage_case_file(text) to authenticated;
+
 -- 3. Row Level Security ---------------------------------------------------------------
 alter table public.entries enable row level security;
 alter table public.chat_messages enable row level security;
@@ -371,6 +458,9 @@ alter table public.doctor_access enable row level security;
 alter table public.doctor_invites enable row level security;
 alter table public.clinic_contacts enable row level security;
 alter table public.restock_items enable row level security;
+alter table public.clinical_cases enable row level security;
+alter table public.case_comments enable row level security;
+alter table public.case_photos enable row level security;
 
 -- ---- entries (reviews and comments) ----
 drop policy if exists "read approved, own or admin" on public.entries;
@@ -457,6 +547,50 @@ create policy "restock: approved doctors add" on public.restock_items for insert
 create policy "restock: approved doctors update" on public.restock_items for update to authenticated using (public.is_approved_doctor()) with check (public.is_approved_doctor());
 create policy "restock: admin deletes" on public.restock_items for delete to authenticated using (public.is_admin());
 
+-- ---- clinical_cases, case_comments, case_photos ----
+drop policy if exists "cases: approved doctors read" on public.clinical_cases;
+drop policy if exists "cases: approved doctors add" on public.clinical_cases;
+drop policy if exists "cases: author or admin updates" on public.clinical_cases;
+drop policy if exists "cases: author or admin deletes" on public.clinical_cases;
+create policy "cases: approved doctors read" on public.clinical_cases for select to authenticated using (public.is_approved_doctor());
+create policy "cases: approved doctors add" on public.clinical_cases for insert to authenticated with check (public.is_approved_doctor() and status = 'open');
+create policy "cases: author or admin updates" on public.clinical_cases for update to authenticated
+  using (public.is_approved_doctor() and (author_id = auth.uid() or public.is_admin()))
+  with check (public.is_approved_doctor() and (author_id = auth.uid() or public.is_admin()));
+create policy "cases: author or admin deletes" on public.clinical_cases for delete to authenticated
+  using (public.is_approved_doctor() and (author_id = auth.uid() or public.is_admin()));
+
+drop policy if exists "comments: approved doctors read" on public.case_comments;
+drop policy if exists "comments: approved doctors add" on public.case_comments;
+drop policy if exists "comments: own or admin deletes" on public.case_comments;
+create policy "comments: approved doctors read" on public.case_comments for select to authenticated using (public.is_approved_doctor());
+create policy "comments: approved doctors add" on public.case_comments for insert to authenticated with check (public.is_approved_doctor());
+create policy "comments: own or admin deletes" on public.case_comments for delete to authenticated
+  using (public.is_approved_doctor() and (author_id = auth.uid() or public.is_admin()));
+
+drop policy if exists "photos: approved doctors read" on public.case_photos;
+drop policy if exists "photos: case author or admin adds" on public.case_photos;
+drop policy if exists "photos: case author or admin deletes" on public.case_photos;
+create policy "photos: approved doctors read" on public.case_photos for select to authenticated using (public.is_approved_doctor());
+create policy "photos: case author or admin adds" on public.case_photos for insert to authenticated with check (public.can_manage_case(case_id));
+create policy "photos: case author or admin deletes" on public.case_photos for delete to authenticated using (public.can_manage_case(case_id));
+
+-- ---- Private photo storage ----
+-- The bucket is never public. Images are shown through short-lived signed links. No update policy: files are never overwritten.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('case-photos', 'case-photos', false, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "case photos: approved doctors read" on storage.objects;
+drop policy if exists "case photos: case author or admin uploads" on storage.objects;
+drop policy if exists "case photos: case author or admin deletes" on storage.objects;
+create policy "case photos: approved doctors read" on storage.objects for select to authenticated
+  using (bucket_id = 'case-photos' and public.is_approved_doctor());
+create policy "case photos: case author or admin uploads" on storage.objects for insert to authenticated
+  with check (bucket_id = 'case-photos' and public.can_manage_case_file(name));
+create policy "case photos: case author or admin deletes" on storage.objects for delete to authenticated
+  using (bucket_id = 'case-photos' and (public.is_admin() or public.can_manage_case_file(name)));
+
 -- 4. Table privileges (defence in depth, on top of RLS) -------------------------------
 revoke all on public.entries, public.chat_messages, public.admins, public.ayan_analytics from anon, authenticated;
 grant select on public.entries to anon, authenticated;                                   -- RLS limits which rows
@@ -478,6 +612,12 @@ grant update (category, name, phone, alt_phone, location, notes) on public.clini
 grant select, delete on public.restock_items to authenticated;                           -- RLS: admins delete
 grant insert (item_name, category, clinic_location, quantity_needed, urgency, notes) on public.restock_items to authenticated;
 grant update (item_name, category, clinic_location, quantity_needed, urgency, notes, status) on public.restock_items to authenticated;
+revoke all on public.clinical_cases, public.case_comments, public.case_photos from anon, authenticated;
+grant select, delete on public.clinical_cases, public.case_comments, public.case_photos to authenticated; -- RLS limits which rows
+grant insert (title, patient_age_sex, chief_complaint, clinical_notes, consent_confirmed) on public.clinical_cases to authenticated;
+grant update (status) on public.clinical_cases to authenticated;
+grant insert (case_id, body) on public.case_comments to authenticated;
+grant insert (case_id, storage_path, caption) on public.case_photos to authenticated;
 
 -- 5. Admin and retention -------------------------------------------------------------
 -- First sign up on the website with the clinic's email. Then replace the address below (lower case) and run it.
@@ -493,12 +633,14 @@ grant update (item_name, category, clinic_location, quantity_needed, urgency, no
 -- select cron.schedule('booking-retention', '27 3 * * *', $$delete from public.bookings where preferred_date < current_date - 90$$);
 
 -- 6. Verification checklist (read-only; nothing here changes data) --------------------
--- A. RLS must be ON for all nine tables (every row should show rls_on = true):
+-- A. RLS must be ON for all twelve tables (every row should show rls_on = true):
 --      select tablename, rowsecurity as rls_on from pg_tables
 --      where schemaname = 'public' and tablename in ('entries','chat_messages','admins','ayan_analytics','bookings',
---        'doctor_access','doctor_invites','clinic_contacts','restock_items');
+--        'doctor_access','doctor_invites','clinic_contacts','restock_items',
+--        'clinical_cases','case_comments','case_photos');
 -- B. Review the policies (expect: 5 on entries, 3 on chat_messages, 1 on ayan_analytics, 3 on bookings, 1 on doctor_access,
---    4 on clinic_contacts, 4 on restock_items, 0 on admins and doctor_invites):
+--    4 on clinic_contacts, 4 on restock_items, 4 on clinical_cases, 3 on case_comments,
+--    3 on case_photos, 0 on admins and doctor_invites):
 --      select tablename, policyname, cmd, roles from pg_policies where schemaname = 'public' order by 1, 2;
 -- C. Act as an anonymous visitor. Expect: only approved entries; ayan_analytics returns 0 rows
 --    or "permission denied"; chat_messages and admins say "permission denied":
@@ -518,4 +660,6 @@ grant update (item_name, category, clinic_location, quantity_needed, urgency, no
 -- E. Confirm your admin works: log in as the admin, open /admin/reviews. In the SQL editor,
 --    "select email from public.admins;" should list only the clinic email.
 -- F. Anon cannot approve: in the browser console of the site (logged out), an update on entries must change 0 rows.
+--    Storage: "select id, public from storage.buckets where id = 'case-photos';" must show public = false, and
+--    Storage -> Policies should show 3 "case photos" policies. Remove any other policy that covers this bucket.
 -- G. Security advisor: Database -> Advisors -> Security. Expect no "RLS disabled" warnings for these tables.

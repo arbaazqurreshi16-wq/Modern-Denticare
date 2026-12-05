@@ -1,7 +1,7 @@
 /** The facts AYAN may use. Everything comes from src/data/clinic.ts. */
 import { assistant, clinic, doctors, faqs, locations, services, urgentAdvice } from "@/data/clinic";
 import { days, formatTime, openStatus } from "@/lib/hours";
-import { displayPhone, mapHref, telHref, whatsappHref } from "@/lib/links";
+import { displayPhone, directionsHref, telHref, whatsappHref } from "@/lib/links";
 import { bookingToolDefinitions, checkDraft, clinicHours, logEvent, readInput } from "./booking-tools";
 import { searchKnowledge } from "./knowledge";
 import type { BookingDraft, ChatLink } from "./types";
@@ -80,7 +80,7 @@ function runClinicTool(name: string, input: Record<string, unknown>): ToolOutput
           dentists: doctors.map(({ name: n, qualifications, languages }) => ({ name: n, qualifications, languages })),
           faqs,
         },
-        links: [{ label: "Directions", href: mapHref(location) }, { label: "Call the clinic", href: telHref }],
+        links: [{ label: "Directions", href: directionsHref(location) }, { label: "Call the clinic", href: telHref }],
         topics: ["clinic-info"],
       };
     case "search_clinic_knowledge": {

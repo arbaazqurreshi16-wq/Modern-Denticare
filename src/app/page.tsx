@@ -3,15 +3,16 @@ import { Gallery } from "@/components/Gallery";
 import { AyanPromo } from "@/components/AyanPromo";
 import { ClaimList } from "@/components/ClaimList";
 import { DoctorCard } from "@/components/DoctorCard";
+import { DirectionsLink, InstagramPromo, MapsLink } from "@/components/ExternalLinks";
 import { FaqList } from "@/components/FaqList";
 import { HoursTable } from "@/components/HoursTable";
 import { OpenStatus } from "@/components/OpenStatus";
 import { ServiceCard } from "@/components/ServiceCard";
 import { Testimonials } from "@/components/Testimonials";
-import { ButtonLink, ContactButtons, PhotoFrame, Section, buttonStyles, container } from "@/components/ui";
+import { ButtonLink, ContactButtons, PhotoFrame, Section, container } from "@/components/ui";
 import { UrgentNotice } from "@/components/UrgentNotice";
-import { categories, clinic, doctors, faqs, hero, locations, photos, services, trustHighlights, trustReasons } from "@/data/clinic";
-import { displayPhone, mapHref, telHref, whatsappHref } from "@/lib/links";
+import { categories, clinic, doctors, faqs, hero, locations, photos, services, social, trustHighlights, trustReasons } from "@/data/clinic";
+import { displayPhone, instagramHref, telHref, whatsappHref } from "@/lib/links";
 
 export const revalidate = 60;
 
@@ -28,6 +29,7 @@ export default function Home() {
               <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                 <ButtonLink href="/book"><CalendarCheck aria-hidden className="size-5" /> Book Appointment</ButtonLink>
                 <ButtonLink href="#treatments" variant="secondary">See treatments</ButtonLink>
+                <DirectionsLink location={locations[0]} />
               </div>
               <p className="mt-4 text-slate-body">
                 Or call <a href={telHref} className="inline-block py-2 font-semibold text-leaf underline">{displayPhone}</a>
@@ -95,7 +97,7 @@ export default function Home() {
                 <span>{l.addressLines.join(", ")}, {l.city}, District {l.district}, {l.state} {l.postalCode}</span>
               </address>
               <div className="mt-4"><HoursTable hours={l.hours} /></div>
-              <p className="mt-5"><a href={mapHref(l)} target="_blank" rel="noopener noreferrer" className={buttonStyles.secondary}>Get directions</a></p>
+              <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap"><DirectionsLink location={l} variant="primary" /><MapsLink location={l} /></div>
             </article>
           ))}
           <div className="flex flex-col justify-center gap-5 rounded-2xl bg-mint-100 p-6">
@@ -108,6 +110,8 @@ export default function Home() {
           </div>
         </div>
       </Section>
+
+      {instagramHref(social.instagram) && <Section><InstagramPromo /></Section>}
 
       <Section><UrgentNotice /></Section>
     </>

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { clinic, locations, navLinks } from "@/data/clinic";
-import { displayPhone, mapHref, telHref, whatsappHref } from "@/lib/links";
+import { displayPhone, telHref, whatsappHref } from "@/lib/links";
+import { DirectionsLink, InstagramLink } from "./ExternalLinks";
 import { container } from "./ui";
 
 export function Footer() {
@@ -17,10 +18,11 @@ export function Footer() {
             <address key={l.id} className="mt-2 not-italic text-slate-body">
               {l.addressLines.map((line) => <span key={line} className="block">{line}</span>)}
               {l.city}, District {l.district} {l.postalCode}
-              <a href={mapHref(l)} target="_blank" rel="noopener noreferrer" className="mt-1 block font-semibold text-leaf underline">Get directions</a>
+              <span className="block"><DirectionsLink location={l} variant="text" /></span>
             </address>
           ))}
           <p className="mt-3"><a href={telHref} className="underline">{displayPhone}</a> · <a href={whatsappHref()} className="underline" target="_blank" rel="noopener noreferrer">WhatsApp</a></p>
+          <p><InstagramLink variant="text" /></p>
         </div>
         <nav aria-label="Footer">
           <h2 className="font-semibold">Explore</h2>
