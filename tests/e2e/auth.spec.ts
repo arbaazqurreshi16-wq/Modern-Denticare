@@ -48,7 +48,7 @@ test.describe("login page with Supabase configured", () => {
   });
 
   test("account pages are not indexed", async ({ page }) => {
-    for (const path of ["/login", "/signup", "/account", "/admin/reviews", "/admin/analytics", "/admin/bookings"]) {
+    for (const path of ["/login", "/signup", "/account", "/admin/reviews", "/admin/analytics", "/admin/bookings", "/admin/doctors", "/doctor"]) {
       await page.goto(path);
       await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
     }

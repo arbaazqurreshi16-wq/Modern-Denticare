@@ -5,6 +5,7 @@ import { formatDate, type Entry } from "@/lib/entries";
 import { friendlyError } from "@/lib/supabase/errors";
 import { useAdmin } from "@/lib/supabase/useAdmin";
 import { ButtonLink, buttonStyles } from "./ui";
+import { AdminNav } from "./AdminNav";
 import { SetupNotice } from "./SetupNotice";
 import { Stars } from "./ReviewList";
 
@@ -43,6 +44,7 @@ export function AdminModeration() {
 
   return (
     <div>
+      <AdminNav />
       <div role="group" aria-label="Filter" className="flex flex-wrap gap-2">
         {(["pending", "approved", "rejected"] as const).map((f) => (
           <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)} className={`${filter === f ? buttonStyles.primary : buttonStyles.secondary} capitalize`}>{f}</button>

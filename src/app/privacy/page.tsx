@@ -10,6 +10,7 @@ const items = [
   ["AYAN chats", "When you are logged in, your messages and AYAN’s replies are saved so AYAN can remember them. You can delete them from your account page. Chat text may be processed by an AI service to produce replies. Please do not share phone numbers or private medical details."],
   ["AYAN usage statistics", "For each answer we record how long it took, which clinic topics it used, whether it fell back to a simple reply and, if you tap it, a thumbs up or down. We do not record your message text or who you are."],
   ["Appointment request form", "The request form on the booking page stores nothing. Details are shared only if you send them to the clinic on WhatsApp."],
+  ["Doctor workspace", "If you request doctor access or are invited, we store your name, email, role and approval status. Approved doctors can see clinic service contacts and restocking records, and their name is shown on restocking changes. No patient records are kept there. Ask the clinic to remove your details at any time."],
   ["Booking card in the chat", "If you send a request from the chat, we save the patient name, mobile number, treatment, preferred date and time, any notes and when you agreed. Only the clinic team can see it, to contact you. These details are not sent to the AI service. You can ask the clinic to delete them."],
   ["Not medical advice", "AYAN and this website give general information. They do not replace an examination by a dentist."],
 ];

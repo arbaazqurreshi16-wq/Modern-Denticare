@@ -7,6 +7,7 @@ import { slotLabel } from "@/lib/booking";
 import { friendlyError } from "@/lib/supabase/errors";
 import { useAdmin } from "@/lib/supabase/useAdmin";
 import { ButtonLink, buttonStyles } from "./ui";
+import { AdminNav } from "./AdminNav";
 import { SetupNotice } from "./SetupNotice";
 
 const statuses = ["new", "contacted", "confirmed", "cancelled"] as const;
@@ -56,6 +57,7 @@ export function AdminBookings() {
   const rows = list?.filter === filter ? list.rows : null;
   return (
     <div className="space-y-5">
+      <AdminNav />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div role="group" aria-label="Status" className="flex flex-wrap gap-2">
           {statuses.map((s) => <button key={s} type="button" aria-pressed={filter === s} onClick={() => setFilter(s)} className={`${filter === s ? buttonStyles.primary : buttonStyles.secondary} capitalize`}>{s}</button>)}

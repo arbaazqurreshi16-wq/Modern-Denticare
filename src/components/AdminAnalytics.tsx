@@ -8,6 +8,7 @@ import {
 import { friendlyError } from "@/lib/supabase/errors";
 import { useAdmin } from "@/lib/supabase/useAdmin";
 import { ButtonLink, buttonStyles } from "./ui";
+import { AdminNav } from "./AdminNav";
 import { SetupNotice } from "./SetupNotice";
 
 const ranges = [7, 30, 90] as const;
@@ -128,16 +129,14 @@ export function AdminAnalytics() {
   const current = result?.key === key ? result : null;
   return (
     <div className="space-y-6">
+      <AdminNav />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div role="group" aria-label="Period" className="flex flex-wrap gap-2">
           {ranges.map((r) => (
             <button key={r} type="button" aria-pressed={days === r} onClick={() => setDays(r)} className={days === r ? buttonStyles.primary : buttonStyles.secondary}>{r} days</button>
           ))}
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => setAttempt((n) => n + 1)} className={buttonStyles.secondary}>Refresh</button>
-          <ButtonLink href="/admin/reviews" variant="secondary">Approve reviews</ButtonLink>
-        </div>
+        <button type="button" onClick={() => setAttempt((n) => n + 1)} className={buttonStyles.secondary}>Refresh</button>
       </div>
       {!current && <p role="status">Loading figures…</p>}
       {current && !current.ok && <p role="alert" className="rounded-xl bg-red-50 p-4 font-semibold text-red-800">{friendlyError("Could not load the figures. Please try Refresh.")}</p>}

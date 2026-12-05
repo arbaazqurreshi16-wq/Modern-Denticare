@@ -7,7 +7,9 @@
 --   * The public "anon" key ships in the browser, so it is treated as untrusted. Table privileges
 --     are also trimmed (defence in depth): even a policy mistake cannot expose a column or verb
 --     that was never granted.
---   * Admin = a confirmed login whose email is in public.admins. Never use the service_role key in the site.
+--   * Admin = the exact account linked in public.admins. Approved doctor = the exact account approved in
+--     public.doctor_access. An email address alone never grants anything: sign-up does not verify it.
+--     Never use the service_role key in the site.
 --   * There is no separate "profiles" table on purpose: the visitor's display name lives in the auth
 --     user metadata, so there is no extra public table of personal data to protect.
 
@@ -84,6 +86,52 @@ create table if not exists public.bookings (
 );
 create index if not exists bookings_status_idx on public.bookings (status, preferred_date);
 create index if not exists bookings_phone_idx on public.bookings (phone, created_at desc);
+
+-- Doctor and clinic operations portal. Access belongs to an account (user_id), never to an email alone.
+-- A row with status 'approved' and no user_id is a pre-approval that still waits for its invite code.
+create table if not exists public.doctor_access (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid unique references auth.users(id) on delete cascade,
+  email text not null unique check (email = lower(email) and char_length(email) between 3 and 254),
+  full_name text not null check (char_length(full_name) between 2 and 80),
+  role_label text not null default '' check (char_length(role_label) <= 60),
+  status text not null default 'pending' check (status in ('pending', 'approved', 'revoked')),
+  created_at timestamptz not null default now(),
+  approved_at timestamptz
+);
+
+-- Hashed one-time invite codes. No visitor can read this table.
+create table if not exists public.doctor_invites (
+  access_id uuid primary key references public.doctor_access(id) on delete cascade,
+  code_hash text not null,
+  expires_at timestamptz not null
+);
+
+create table if not exists public.clinic_contacts (
+  id uuid primary key default gen_random_uuid(),
+  category text not null check (category in ('plumber', 'electrician', 'chair_mechanic', 'senior_doctor', 'lab', 'other')),
+  name text not null check (char_length(name) between 2 and 80),
+  phone text not null check (phone ~ '^[+]?[0-9]{6,15}$'),
+  alt_phone text not null default '' check (alt_phone = '' or alt_phone ~ '^[+]?[0-9]{6,15}$'),
+  location text not null default '' check (char_length(location) <= 120),
+  notes text not null default '' check (char_length(notes) <= 400),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.restock_items (
+  id uuid primary key default gen_random_uuid(),
+  item_name text not null check (char_length(item_name) between 2 and 100),
+  category text not null check (char_length(category) between 2 and 40),
+  clinic_location text not null check (char_length(clinic_location) between 2 and 60),
+  quantity_needed int not null check (quantity_needed between 1 and 10000),
+  urgency text not null default 'normal' check (urgency in ('low', 'normal', 'urgent')),
+  status text not null default 'needed' check (status in ('needed', 'ordered', 'restocked')),
+  notes text not null default '' check (char_length(notes) <= 400),
+  updated_by uuid references auth.users(id) on delete set null,   -- set by a trigger, not by the browser
+  updated_by_name text not null default '',
+  updated_at timestamptz not null default now()
+);
+create index if not exists restock_items_status_idx on public.restock_items (status, updated_at desc);
 
 -- 2. Helper functions ----------------------------------------------------------------
 
@@ -187,12 +235,142 @@ end $$;
 revoke all on function public.create_booking(text, text, text, text, date, text, text, boolean) from public;
 grant execute on function public.create_booking(text, text, text, text, date, text, text, boolean) to anon, authenticated;
 
+-- ---- Doctor portal ----
+-- True for an approved doctor account, or an admin.
+create or replace function public.is_approved_doctor() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select public.is_admin()
+      or exists (select 1 from public.doctor_access d where d.user_id = auth.uid() and d.status = 'approved');
+$$;
+
+-- A signed-in visitor asks for access. The email comes from their account, and the status is always
+-- 'pending'. Asking again changes nothing, so a revoked account cannot restore itself.
+create or replace function public.request_doctor_access(p_full_name text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_email text;
+  v_status text;
+  v_name text := btrim(coalesce(p_full_name, ''));
+begin
+  select lower(u.email) into v_email from auth.users u where u.id = auth.uid();
+  if v_email is null then raise exception 'doctor_login'; end if;
+  perform pg_advisory_xact_lock(hashtext('public.doctor_access'));
+  select d.status into v_status from public.doctor_access d where d.user_id = auth.uid();
+  if found then return v_status; end if;
+  -- A pre-approved (or removed) email can only be taken up with an invite code.
+  if exists (select 1 from public.doctor_access d where d.email = v_email) then raise exception 'doctor_invited'; end if;
+  if char_length(v_name) not between 2 and 80 then raise exception 'doctor_name'; end if;
+  if (select count(*) from public.doctor_access d where d.status = 'pending') >= 20 then raise exception 'doctor_busy'; end if;
+  insert into public.doctor_access (user_id, email, full_name) values (auth.uid(), v_email, v_name);
+  return 'pending';
+end $$;
+
+-- Links a pre-approval to the signed-in account. Needs both the invited email and the private code.
+create or replace function public.claim_doctor_invite(p_code text) returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_email text;
+  v_id uuid;
+begin
+  select lower(u.email) into v_email from auth.users u where u.id = auth.uid();
+  if v_email is null then raise exception 'doctor_login'; end if;
+  perform pg_advisory_xact_lock(hashtext('public.doctor_access'));
+  select d.id into v_id from public.doctor_access d join public.doctor_invites i on i.access_id = d.id
+  where d.email = v_email and (d.user_id is null or d.user_id = auth.uid()) and i.expires_at > now()
+    and i.code_hash = encode(sha256(convert_to(lower(btrim(coalesce(p_code, ''))), 'UTF8')), 'hex');
+  if v_id is null then return false; end if;
+  if exists (select 1 from public.doctor_access d where d.user_id = auth.uid() and d.id <> v_id) then return false; end if;
+  update public.doctor_access set user_id = auth.uid(), status = 'approved', approved_at = now() where id = v_id;
+  delete from public.doctor_invites where access_id = v_id;
+  return true;
+end $$;
+
+-- Admin: pre-approve an email and get a one-time code (valid 7 days) to share privately.
+-- Access starts only when the code is entered. Running it again replaces the old code.
+create or replace function public.admin_invite_doctor(p_email text, p_full_name text, p_role_label text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_email text := lower(btrim(coalesce(p_email, '')));
+  v_name text := btrim(coalesce(p_full_name, ''));
+  v_role text := btrim(coalesce(p_role_label, ''));
+  v_code text := substr(replace(gen_random_uuid()::text, '-', ''), 1, 12);
+  v_row public.doctor_access;
+begin
+  if not public.is_admin() then raise exception 'doctor_forbidden'; end if;
+  if v_email !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$' or char_length(v_email) > 254 then raise exception 'doctor_email'; end if;
+  if char_length(v_name) not between 2 and 80 or char_length(v_role) > 60 then raise exception 'doctor_name'; end if;
+  perform pg_advisory_xact_lock(hashtext('public.doctor_access'));
+  select * into v_row from public.doctor_access d where d.email = v_email;
+  if not found then
+    insert into public.doctor_access (email, full_name, role_label, status) values (v_email, v_name, v_role, 'approved') returning * into v_row;
+  elsif v_row.user_id is null then
+    update public.doctor_access set full_name = v_name, role_label = v_role, status = 'approved' where id = v_row.id;
+  elsif v_row.status = 'approved' then
+    raise exception 'doctor_already';
+  else
+    update public.doctor_access set full_name = v_name, role_label = v_role where id = v_row.id;
+  end if;
+  insert into public.doctor_invites (access_id, code_hash, expires_at)
+  values (v_row.id, encode(sha256(convert_to(v_code, 'UTF8')), 'hex'), now() + interval '7 days')
+  on conflict (access_id) do update set code_hash = excluded.code_hash, expires_at = excluded.expires_at;
+  return v_code;
+end $$;
+
+-- Admin: approve or revoke. Only a row that belongs to an account can be approved here.
+create or replace function public.admin_set_doctor_access(p_id uuid, p_status text, p_role_label text) returns boolean
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_admin() then raise exception 'doctor_forbidden'; end if;
+  if p_status is null or p_status not in ('approved', 'revoked') then raise exception 'doctor_status'; end if;
+  if char_length(coalesce(p_role_label, '')) > 60 then raise exception 'doctor_name'; end if;
+  update public.doctor_access
+  set status = p_status,
+      role_label = coalesce(btrim(p_role_label), role_label),
+      approved_at = case when p_status = 'approved' then coalesce(case when status = 'approved' then approved_at end, now()) else approved_at end
+  where id = p_id and (p_status = 'revoked' or user_id is not null);
+  if not found then return false; end if;
+  delete from public.doctor_invites where access_id = p_id;
+  return true;
+end $$;
+
+-- Stamps who changed a record and when, so the browser cannot claim to be someone else.
+create or replace function public.stamp_contact() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  new.updated_at := now();
+  return new;
+end $$;
+create or replace function public.stamp_restock() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then return new; end if;   -- maintenance from the SQL editor or an account deletion
+  new.updated_by := auth.uid();
+  new.updated_by_name := coalesce((select d.full_name from public.doctor_access d where d.user_id = auth.uid()), 'Clinic admin');
+  new.updated_at := now();
+  return new;
+end $$;
+drop trigger if exists clinic_contacts_stamp on public.clinic_contacts;
+create trigger clinic_contacts_stamp before insert or update on public.clinic_contacts for each row execute function public.stamp_contact();
+drop trigger if exists restock_items_stamp on public.restock_items;
+create trigger restock_items_stamp before insert or update on public.restock_items for each row execute function public.stamp_restock();
+
+-- Supabase grants new functions to visitors by default, so revoke from anon by name as well.
+revoke all on function public.is_approved_doctor(), public.request_doctor_access(text), public.claim_doctor_invite(text),
+  public.admin_invite_doctor(text, text, text), public.admin_set_doctor_access(uuid, text, text),
+  public.stamp_contact(), public.stamp_restock() from public, anon;
+grant execute on function public.is_approved_doctor(), public.request_doctor_access(text), public.claim_doctor_invite(text),
+  public.admin_invite_doctor(text, text, text), public.admin_set_doctor_access(uuid, text, text) to authenticated;
+
 -- 3. Row Level Security ---------------------------------------------------------------
 alter table public.entries enable row level security;
 alter table public.chat_messages enable row level security;
 alter table public.admins enable row level security;
 alter table public.ayan_analytics enable row level security;
 alter table public.bookings enable row level security;
+alter table public.doctor_access enable row level security;
+alter table public.doctor_invites enable row level security;
+alter table public.clinic_contacts enable row level security;
+alter table public.restock_items enable row level security;
 
 -- ---- entries (reviews and comments) ----
 drop policy if exists "read approved, own or admin" on public.entries;
@@ -253,6 +431,32 @@ create policy "bookings: admin reads" on public.bookings for select to authentic
 create policy "bookings: admin updates" on public.bookings for update to authenticated using (public.is_admin()) with check (public.is_admin());
 create policy "bookings: admin deletes" on public.bookings for delete to authenticated using (public.is_admin());
 
+-- ---- doctor_access and doctor_invites ----
+drop policy if exists "doctor_access: own or admin reads" on public.doctor_access;
+-- There are no write policies: rows change only through the functions above. doctor_invites has no policies at all.
+create policy "doctor_access: own or admin reads" on public.doctor_access for select to authenticated
+  using (user_id = auth.uid() or public.is_admin());
+
+-- ---- clinic_contacts ----
+drop policy if exists "contacts: approved doctors read" on public.clinic_contacts;
+drop policy if exists "contacts: admin adds" on public.clinic_contacts;
+drop policy if exists "contacts: admin updates" on public.clinic_contacts;
+drop policy if exists "contacts: admin deletes" on public.clinic_contacts;
+create policy "contacts: approved doctors read" on public.clinic_contacts for select to authenticated using (public.is_approved_doctor());
+create policy "contacts: admin adds" on public.clinic_contacts for insert to authenticated with check (public.is_admin());
+create policy "contacts: admin updates" on public.clinic_contacts for update to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy "contacts: admin deletes" on public.clinic_contacts for delete to authenticated using (public.is_admin());
+
+-- ---- restock_items ----
+drop policy if exists "restock: approved doctors read" on public.restock_items;
+drop policy if exists "restock: approved doctors add" on public.restock_items;
+drop policy if exists "restock: approved doctors update" on public.restock_items;
+drop policy if exists "restock: admin deletes" on public.restock_items;
+create policy "restock: approved doctors read" on public.restock_items for select to authenticated using (public.is_approved_doctor());
+create policy "restock: approved doctors add" on public.restock_items for insert to authenticated with check (public.is_approved_doctor() and status = 'needed');
+create policy "restock: approved doctors update" on public.restock_items for update to authenticated using (public.is_approved_doctor()) with check (public.is_approved_doctor());
+create policy "restock: admin deletes" on public.restock_items for delete to authenticated using (public.is_admin());
+
 -- 4. Table privileges (defence in depth, on top of RLS) -------------------------------
 revoke all on public.entries, public.chat_messages, public.admins, public.ayan_analytics from anon, authenticated;
 grant select on public.entries to anon, authenticated;                                   -- RLS limits which rows
@@ -266,6 +470,14 @@ grant usage on sequence public.chat_messages_id_seq to authenticated;
 revoke all on public.bookings from anon, authenticated;
 grant select, delete on public.bookings to authenticated;                                -- RLS: admins only
 grant update (status) on public.bookings to authenticated;                               -- RLS: admins only
+revoke all on public.doctor_access, public.doctor_invites, public.clinic_contacts, public.restock_items from anon, authenticated;
+grant select on public.doctor_access to authenticated;                                   -- RLS: own row, or admin
+grant select, delete on public.clinic_contacts to authenticated;                         -- RLS: doctors read, admins delete
+grant insert (category, name, phone, alt_phone, location, notes) on public.clinic_contacts to authenticated;
+grant update (category, name, phone, alt_phone, location, notes) on public.clinic_contacts to authenticated;
+grant select, delete on public.restock_items to authenticated;                           -- RLS: admins delete
+grant insert (item_name, category, clinic_location, quantity_needed, urgency, notes) on public.restock_items to authenticated;
+grant update (item_name, category, clinic_location, quantity_needed, urgency, notes, status) on public.restock_items to authenticated;
 
 -- 5. Admin and retention -------------------------------------------------------------
 -- First sign up on the website with the clinic's email. Then replace the address below (lower case) and run it.
@@ -281,10 +493,12 @@ grant update (status) on public.bookings to authenticated;                      
 -- select cron.schedule('booking-retention', '27 3 * * *', $$delete from public.bookings where preferred_date < current_date - 90$$);
 
 -- 6. Verification checklist (read-only; nothing here changes data) --------------------
--- A. RLS must be ON for all five tables (every row should show rls_on = true):
+-- A. RLS must be ON for all nine tables (every row should show rls_on = true):
 --      select tablename, rowsecurity as rls_on from pg_tables
---      where schemaname = 'public' and tablename in ('entries','chat_messages','admins','ayan_analytics','bookings');
--- B. Review the policies (expect: 5 on entries, 3 on chat_messages, 1 on ayan_analytics, 3 on bookings, 0 on admins):
+--      where schemaname = 'public' and tablename in ('entries','chat_messages','admins','ayan_analytics','bookings',
+--        'doctor_access','doctor_invites','clinic_contacts','restock_items');
+-- B. Review the policies (expect: 5 on entries, 3 on chat_messages, 1 on ayan_analytics, 3 on bookings, 1 on doctor_access,
+--    4 on clinic_contacts, 4 on restock_items, 0 on admins and doctor_invites):
 --      select tablename, policyname, cmd, roles from pg_policies where schemaname = 'public' order by 1, 2;
 -- C. Act as an anonymous visitor. Expect: only approved entries; ayan_analytics returns 0 rows
 --    or "permission denied"; chat_messages and admins say "permission denied":

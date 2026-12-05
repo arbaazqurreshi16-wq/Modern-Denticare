@@ -14,6 +14,7 @@ export function AccountPanel() {
   const user = useUser();
   const client = getBrowserClient();
   const [admin, setAdmin] = useState(false);
+  const [doctor, setDoctor] = useState(false);
   const [note, setNote] = useState("");
   const uid = user?.id;
 
@@ -22,6 +23,9 @@ export function AccountPanel() {
     void client
       .rpc("is_admin")
       .then(({ data }) => setAdmin(data === true), () => setAdmin(false));
+    void client
+      .rpc("is_approved_doctor")
+      .then(({ data }) => setDoctor(data === true), () => setDoctor(false));
   }, [client, uid]);
 
   if (user === undefined) {
@@ -85,7 +89,15 @@ export function AccountPanel() {
             <ButtonLink href="/admin/analytics" variant="secondary">
               Chat analytics
             </ButtonLink>
+            <ButtonLink href="/admin/doctors" variant="secondary">
+              Manage doctors
+            </ButtonLink>
           </>
+        )}
+        {doctor && (
+          <ButtonLink href="/doctor" variant="secondary">
+            Doctor workspace
+          </ButtonLink>
         )}
         <button
           type="button"
@@ -103,6 +115,14 @@ export function AccountPanel() {
           Log out
         </button>
       </div>
+
+      {!doctor && (
+        <p>
+          <Link href="/doctor" className="inline-flex min-h-11 items-center font-semibold text-leaf underline">
+            Clinic doctor? Request access
+          </Link>
+        </p>
+      )}
 
       <div className="rounded-2xl bg-mint-50 p-5">
         <h2 className="font-bold">Your saved chats</h2>
