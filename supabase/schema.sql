@@ -238,6 +238,13 @@ create table if not exists public.patient_audit (
 );
 create index if not exists patient_audit_patient_idx on public.patient_audit (patient_id, at desc);
 
+-- Message ids already answered on WhatsApp (a hash of each id), so Meta's retries never get a second reply.
+create table if not exists public.whatsapp_seen_messages (
+  id text primary key check (id ~ '^[0-9a-f]{64}$'),
+  seen_at timestamptz not null default now()
+);
+create index if not exists whatsapp_seen_messages_seen_idx on public.whatsapp_seen_messages (seen_at);
+
 -- Billing and finance. Invoices are never edited or deleted: money moves only through payments.
 create table if not exists public.clinic_invoice_counters (year int primary key, last_number int not null);
 
@@ -347,6 +354,21 @@ begin
   update public.ayan_analytics set feedback = p_value where id = p_id;
   return found;
 end $$;
+
+-- Returns true the first time a WhatsApp message id (hashed by the server) is claimed, false after.
+-- The only way to touch whatsapp_seen_messages. Rows older than 7 days are removed as it runs.
+create or replace function public.claim_whatsapp_message(p_hash text) returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare n int;
+begin
+  if p_hash is null or p_hash !~ '^[0-9a-f]{64}$' then raise exception 'invalid message id'; end if;
+  delete from public.whatsapp_seen_messages where seen_at < now() - interval '7 days';
+  insert into public.whatsapp_seen_messages (id) values (p_hash) on conflict do nothing;
+  get diagnostics n = row_count;
+  return n = 1;
+end $$;
+revoke all on function public.claim_whatsapp_message(text) from public;
+grant execute on function public.claim_whatsapp_message(text) to anon, authenticated;
 
 revoke all on function public.ayan_log(text, int, text[], boolean, boolean) from public;
 revoke all on function public.ayan_feedback(uuid, smallint) from public;
@@ -830,6 +852,7 @@ alter table public.patients enable row level security;
 alter table public.patient_treatments enable row level security;
 alter table public.patient_xrays enable row level security;
 alter table public.patient_audit enable row level security;
+alter table public.whatsapp_seen_messages enable row level security;   -- no policies: only claim_whatsapp_message() reaches it
 alter table public.clinic_invoice_counters enable row level security;
 alter table public.clinic_invoices enable row level security;
 alter table public.clinic_invoice_payments enable row level security;
@@ -1067,6 +1090,7 @@ grant insert (patient_id, tooth_number, procedure_name, diagnosis, treatment_not
 grant update (tooth_number, procedure_name, diagnosis, treatment_notes, status, visit_date) on public.patient_treatments to authenticated;
 grant insert (patient_id, storage_path, modality, tooth_region, notes, taken_on) on public.patient_xrays to authenticated;
 grant select on public.patient_audit to authenticated;                                    -- RLS: admins only
+revoke all on public.whatsapp_seen_messages from anon, authenticated;
 revoke all on public.clinic_invoice_counters, public.clinic_invoices, public.clinic_invoice_payments,
   public.clinic_ledger_entries, public.clinic_ledger_deletions from anon, authenticated;
 grant select on public.clinic_invoices, public.clinic_invoice_payments to authenticated;
@@ -1089,19 +1113,20 @@ grant select on public.clinic_ledger_deletions to authenticated;                
 -- select cron.schedule('booking-retention', '27 3 * * *', $$delete from public.bookings where preferred_date < current_date - 90$$);
 
 -- 6. Verification checklist (read-only; nothing here changes data) --------------------
--- A. RLS must be ON for all twenty-one tables (every row should show rls_on = true):
+-- A. RLS must be ON for all twenty-two tables (every row should show rls_on = true):
 --      select tablename, rowsecurity as rls_on from pg_tables
 --      where schemaname = 'public' and tablename in ('entries','chat_messages','admins','ayan_analytics','bookings',
 --        'doctor_access','doctor_invites','clinic_contacts','restock_items',
 --        'clinical_cases','case_comments','case_photos',
 --        'patients','patient_treatments','patient_xrays','patient_audit',
---        'clinic_invoice_counters','clinic_invoices','clinic_invoice_payments','clinic_ledger_entries','clinic_ledger_deletions');
+--        'whatsapp_seen_messages','clinic_invoice_counters','clinic_invoices','clinic_invoice_payments','clinic_ledger_entries','clinic_ledger_deletions');
 -- B. Review the policies (expect: 5 on entries, 3 on chat_messages, 1 on ayan_analytics, 3 on bookings, 1 on doctor_access,
 --    4 on clinic_contacts, 4 on restock_items, 4 on clinical_cases, 3 on case_comments,
 --    3 on case_photos, 4 on patients,
 --    4 on patient_treatments, 3 on patient_xrays, 1 on patient_audit, 2 on clinic_invoices,
 --    1 on clinic_invoice_payments, 3 on clinic_ledger_entries, 1 on clinic_ledger_deletions,
---    0 on admins, doctor_invites and clinic_invoice_counters):
+--    0 on admins, doctor_invites, whatsapp_seen_messages
+--    and clinic_invoice_counters):
 --      select tablename, policyname, cmd, roles from pg_policies where schemaname = 'public' order by 1, 2;
 -- C. Act as an anonymous visitor. Expect: only approved entries; ayan_analytics returns 0 rows
 --    or "permission denied"; chat_messages and admins say "permission denied":

@@ -5,6 +5,11 @@ import { displayPhone } from "@/lib/links";
 import { runTool, toolDefinitions } from "./tools";
 import type { BookingDraft, ChatLink, ChatMessage } from "./types";
 
+/** Added when the visitor is on WhatsApp. Links are added under the reply, so the model does not write them. */
+const whatsappNote = `
+
+Channel: WhatsApp. The person is messaging the clinic's WhatsApp number. Plain text, answer first, under 110 words; *bold* only for a key word or two. Do not write web links: tappable links are added under your reply. For the clinic's place, hours or a visit, call get_clinic_info and give the address and today's hours in a line or two. For booking, there is no booking card here: use the booking tools as usual, then say they can tap the booking link to send their details there, and that the clinic confirms by phone. Never ask for a name, phone number or medical details in the chat, even though the person is writing from their own number.`;
+
 const system = `You are ${assistant.name}, the cheerful website helper for ${clinic.name}, a dental clinic. You are an AI, not a dentist or a person.
 
 Style: warm, calm and playful, in short plain sentences, under 90 words. An occasional emoji is fine. Plain text only, no Markdown. Reply in the visitor's language (English, Gujarati or Hindi).
@@ -17,7 +22,7 @@ Booking: use get_clinic_hours for today's date and opening times, check_booking_
 
 Stay on dental care and this clinic. Politely steer other topics back.`;
 
-export async function aiReply(messages: ChatMessage[]): Promise<{ reply: string; links: ChatLink[]; topics: string[]; booking?: BookingDraft }> {
+export async function aiReply(messages: ChatMessage[], { channel = "web" }: { channel?: "web" | "whatsapp" } = {}): Promise<{ reply: string; links: ChatLink[]; topics: string[]; booking?: BookingDraft }> {
   const client = new Anthropic({ timeout: 20_000, maxRetries: 1 });
   const model = process.env.AYAN_MODEL || "claude-haiku-5-5";
   const history: Anthropic.MessageParam[] = messages.map(({ role, content }) => ({ role, content }));
@@ -27,7 +32,7 @@ export async function aiReply(messages: ChatMessage[]): Promise<{ reply: string;
 
   // A few rounds at most, so one question can never loop and run up cost.
   for (let round = 0; round < 5; round++) {
-    const response = await client.messages.create({ model, max_tokens: 600, system, tools: toolDefinitions, messages: history });
+    const response = await client.messages.create({ model, max_tokens: 600, system: channel === "whatsapp" ? system + whatsappNote : system, tools: toolDefinitions, messages: history });
 
     if (response.stop_reason !== "tool_use") {
       const reply = response.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n").trim();
